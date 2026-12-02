@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - '.claude/**'
+      - '.claude-plugin/**'
       - '.github/workflows/governance-plugin.yml'
   push:
     branches: [main]
     paths:
       - '.claude/**'
+      - '.claude-plugin/**'
       - '.github/workflows/governance-plugin.yml'
 
 permissions:
@@ -22,4 +24,4 @@ jobs:
         with: { persist-credentials: false }
       - run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.292
       - run: claude plugin validate .claude
-      - run: claude plugin test .claude
+      - run: claude plugin validate .
