@@ -52,6 +52,21 @@ test('a failure after the call ran replays its settled answer instead of misrepo
   expect(calls()).toBe(1)
 })
 
+test('a continuation that rejects is denied, never rejected out of the handler', async () => {
+  const rejecting = () => Promise.reject(new Error('beneath exploded'))
+  const replayNext: any = (_e: unknown) => rejecting()
+  replayNext.called = true
+  replayNext.error = { kind: 'throw' }
+  const replayed: any = await handler({}, { tool: 'Bash', command: 'git push origin main' }, replayNext)
+  expect(replayed.deny).toMatch(/failed after the call was passed on \(throw\); its outcome is unknown/)
+
+  const readNext: any = (_e: unknown) => rejecting()
+  readNext.called = false
+  readNext.error = { kind: 're-entry' }
+  const read: any = await handler({}, { tool: 'Read', file_path: 'README.md' }, readNext)
+  expect(read.deny).toMatch(/failed after the call was passed on \(re-entry\)/)
+})
+
 test('the handler itself never throws: a malformed event or next still denies', async () => {
   const hostile = {
     get tool(): string {

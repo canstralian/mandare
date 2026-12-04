@@ -203,16 +203,24 @@ function executionOutcome(result) {
  */
 export const failClosed = async ($, e, next) => {
   const kind = String(next?.error?.kind ?? 'unknown')
+  // Awaited, so a continuation that rejects lands here instead of escaping the handler.
+  const continueWith = async () => {
+    try {
+      return await next(e)
+    } catch {
+      return { deny: `Mandare governance failed after the call was passed on (${kind}); its outcome is unknown. No authority was granted.` }
+    }
+  }
   try {
     // The guard already passed the call beneath before failing. A deny now would
     // undo nothing, so replay the settled answer instead of misreporting it.
-    if (next.called) return next(e)
+    if (next.called) return await continueWith()
 
     // Re-entry: the guard was not run and its own $ calls reject, so no live
     // approval is possible. Only effects that never need approval may continue.
     if (kind === 're-entry') {
       const effect = classifyToolCall(e.tool, toolInput(e))
-      if (disposition(effect) === 'pass') return next(e)
+      if (disposition(effect) === 'pass') return await continueWith()
       return {
         deny: `Mandare denied ${effect} raised beneath its own guard: no live approval is possible there. No authority was granted.`,
       }

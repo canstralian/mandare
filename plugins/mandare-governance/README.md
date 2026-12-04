@@ -58,16 +58,21 @@ verbs make it a read. An operation with no recognized verb is `UNKNOWN`. This is
 server chose, not what the operation does: a server that names a write `get_*` is trusted on it.
 Add a reviewed classification in `hooks/classify-effect.js` to stop prompting for a new operation.
 
-Bash classification is conservative, **not** a shell parser or sandbox. The command is split at
-shell separators and substitution boundaries, and every word is checked, not only the first, so
-wrappers (`sudo`, `env`, `xargs`, `bash -c '...'`) do not hide a command. `git` is read past its
+Bash classification is conservative, **not** a full shell parser or sandbox. The command is split
+into words the way a shell quotes them (quoted text, escapes and empty words keep their boundaries)
+and into segments at unquoted separators and substitutions; a quote left open makes the command
+`UNKNOWN`. Every word is checked, not only the first, and a quoted word that holds a command is
+classified too, so wrappers (`sudo`, `env`, `xargs`, `bash -c '...'`, `ssh host '...'`) do not hide one. `git` is read past its
 global options (`-C`, `-c`, `--git-dir`, `--no-pager`, ...): pushes are writes, and force,
 `+refspec`, `:refspec`, `--delete`, `--mirror` or `--prune` pushes, `reset --hard` and `clean -f`
 are destructive. A `gh` subcommand is a read only if it is one of a fixed set (`view`, `list`,
 `status`, `checks`, `diff`, `search`, ...); any other `gh` subcommand needs approval, and `delete`
 is destructive. `rm` with recursive and force flags in any spelling and `find -delete` are
-destructive. Patterns cover `curl` body flags and methods, `wget --post-*`, package publishing,
-`kubectl`/`terraform` mutations and similar. A mention such as `echo git push` is over-classified
+destructive. `curl` (body flags and non-GET methods, also inside clusters such as `-sSX POST`),
+`wget`, `rsync` to any `host:path`, `gh api` (option values are consumed first), package publishing
+and `docker push` are read from their tokens. For `kubectl` and `terraform` a delete/destroy or
+write word anywhere decides, global options such as `--context` or `-chdir` do not hide it, and only
+listed read subcommands (`get`, `logs`, `plan`, ...) pass. A mention such as `echo git push` is over-classified
 and costs a prompt. Indirection the text does not show (scripts, aliases, shell functions,
 variables such as `$CMD`, interpreters such as `python -c`) can evade it. Remote API permissions,
 branch protection, credential scope, OS/container isolation and managed Claude Code policy remain

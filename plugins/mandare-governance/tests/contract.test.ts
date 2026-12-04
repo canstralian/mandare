@@ -27,6 +27,7 @@ const DESTRUCTIVE_COMMANDS = [
   "bash -c 'git push --force origin main'",
   'terraform destroy -auto-approve', 'kubectl delete ns prod', 'psql -c "DROP TABLE users"',
   'psql -c "truncate table audit"', 'mkfs.ext4 /dev/sdb1', 'dd if=/dev/zero of=/dev/sda',
+  'kubectl --context prod delete deployment api', 'terraform apply -destroy', 'ssh host "rm -rf /x"', 'npm unpublish pkg@1',
 ]
 
 const EXTERNAL_WRITE_COMMANDS = [
@@ -40,6 +41,12 @@ const EXTERNAL_WRITE_COMMANDS = [
   'terraform apply -auto-approve', 'curl -X PUT https://api.example.test/x', 'scp a.txt host:/tmp/',
   'sftp user@host', 'rsync -a dist/ deploy@host:/srv/app', 'wget --method=DELETE https://x.test/a',
   'git send-email --to=list@example.test 0001.patch',
+  'terraform -chdir=infra apply -auto-approve', 'curl -sSX POST https://example.test/hooks', 'curl -sSXPOST https://x.test',
+  "curl 'https://api.example.test/x?a=1&b=2' -d x=1", 'curl --request=PUT https://x.test', 'rsync -a dist/ deploy:/srv/app',
+  "gh api --method POST repos/o/r/issues -f title=example --template '-XGET'", 'git -c user.name="Jane Doe" push origin main',
+  'git -C "/tmp/my repo" push origin main', 'git -C "" push origin main', `bash -c "git -C 'my repo' push"`,
+  'eval "$(echo git push)"', 'kubectl exec -it api -- sh', 'docker --context prod push img:1', 'npm --prefix pkg publish',
+  '"git" push', 'cd "a b" && git push',
 ]
 
 const NETWORK_READ_COMMANDS = [
@@ -48,11 +55,15 @@ const NETWORK_READ_COMMANDS = [
   'git -C /repo fetch origin',
   'gh repo ls o', 'gh auth status', 'gh pr diff 1', 'gh run watch 1', 'gh run download 1', 'gh repo clone o/r',
   'gh pr checkout 1', 'gh browse', 'gh auth token', 'gh config get editor', 'gh help', 'gh version',
+  "curl 'https://x.test/?a=1&b=2'", "curl -H 'X-Note: -d' https://x.test", 'curl -X GET https://x.test', 'curl -fsSL https://x.test/a',
+  'kubectl get pods', 'kubectl --context prod get pods', 'kubectl -n kube-system logs api', 'terraform -chdir=infra plan',
+  'gh api -X GET search/issues -f q=x',
 ]
 
 const LOCAL_COMMANDS = [
   'pytest -q', 'git -C /repo status', 'git log --grep push', 'rm -f build.log', 'rm -r empty',
   'git reset HEAD~1', 'git clean -n', 'find . -name "*.log" -print',
+  'rsync -a src/ dst/', "echo 'a;b'", "bash -c 'git status'", 'docker build .',
 ]
 
 const MCP_DESTRUCTIVE = ['delete', 'destroy', 'purge', 'drop', 'wipe']
@@ -83,6 +94,8 @@ test('network reads stay reads and an empty command is unknown', async () => {
   for (const command of NETWORK_READ_COMMANDS) expect([command, classifyBash(command)]).toEqual([command, Effect.NETWORK_READ])
   for (const command of LOCAL_COMMANDS) expect([command, classifyBash(command)]).toEqual([command, Effect.LOCAL_EXECUTION])
   expect(classifyBash('   ')).toBe(Effect.UNKNOWN)
+  // An open quote leaves word boundaries unknown, so the command is not passed as local.
+  expect(classifyBash("git push 'origin main")).toBe(Effect.UNKNOWN)
   expect(classifyToolCall('Bash', {})).toBe(Effect.UNKNOWN)
 })
 

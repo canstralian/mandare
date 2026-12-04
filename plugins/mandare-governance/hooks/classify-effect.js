@@ -47,40 +47,18 @@ const SAFE_BUILTINS = new Map([
   ['ExitPlanMode', Effect.READ],
 ])
 
-// git, gh and rm are analysed token by token (see classifyCommandTokens), so
-// global options such as `git -C dir push` or wrappers such as `sudo` cannot
-// hide them. These patterns cover the remaining tools.
+// Commands are analysed token by token (see classifyCommandTokens), so global
+// options such as `git -C dir push` or wrappers such as `sudo` cannot hide them.
+// These patterns cover effects that live in the text itself (SQL, devices).
 const DESTRUCTIVE_BASH = [
-  /\bterraform\s+destroy\b/i,
-  /\bkubectl\s+delete\b/i,
   /\b(?:drop\s+(?:database|table)|truncate\s+table)\b/i,
   /\bmkfs(?:\.[A-Za-z0-9_-]+)?\b/i,
   /\bdd\b[^\n;&|]*\bof=\/dev\//i,
 ]
 
-const EXTERNAL_WRITE_BASH = [
-  /\b(?:npm|pnpm)\s+publish\b/i,
-  /\byarn\s+npm\s+publish\b/i,
-  /\btwine\s+upload\b/i,
-  /\bdocker\s+push\b/i,
-  /\bkubectl\s+(?:apply|create|patch|replace|rollout\s+restart|scale)\b/i,
-  /\bterraform\s+apply\b/i,
-  /\bcurl\b[^\n;&|]*(?:-X|--request)[\s=]*(?:POST|PUT|PATCH|DELETE)\b/i,
-  // curl sends a body (implicit POST/PUT) with -d/-F/-T, alone or in a short-option cluster.
-  // Case-sensitive on purpose: -f (fail) and -D (dump headers) are not body flags.
-  /\bcurl\b[^\n;&|]*\s(?:-[A-Za-z]*[dFT]|--data|--form|--upload-file|--json)/,
-  /\bwget\b[^\n;&|]*\s--(?:post-data|post-file|body-data|body-file|method)\b/i,
-  /\b(?:scp|sftp)\b/i,
-  /\brsync\b[^\n;&|]*\s[^\s]+@[^:]+:/i,
-]
-
-const NETWORK_READ_BASH = [
-  /\bcurl\b/i,
-  /\bwget\b/i,
-]
-
+// UNKNOWN sits below the guarded effects so a known destructive part still names the prompt.
 /** @type {EffectClass[]} */
-const RANK = [Effect.LOCAL_EXECUTION, Effect.NETWORK_READ, Effect.EXTERNAL_WRITE, Effect.DESTRUCTIVE]
+const RANK = [Effect.LOCAL_EXECUTION, Effect.NETWORK_READ, Effect.UNKNOWN, Effect.EXTERNAL_WRITE, Effect.DESTRUCTIVE]
 
 /**
  * @param {EffectClass} a
@@ -151,21 +129,146 @@ function classifyGh(args) {
   return Effect.EXTERNAL_WRITE
 }
 
+const GH_API_VALUE_OPTIONS = new Set([
+  '-X', '--method', '-H', '--header', '-f', '-F', '--field', '--raw-field', '--input',
+  '-q', '--jq', '-t', '--template', '--hostname', '-p', '--preview', '--cache',
+])
+
 /**
  * gh api: an explicit non-GET method, or field/input flags without an explicit
- * method (implicit POST), writes.
+ * method (implicit POST), writes. Option values are consumed first, so a value
+ * such as `--template '-XGET'` is never read as a method.
  *
  * @param {string[]} args
  */
 function classifyGhApi(args) {
   let method = null
-  args.forEach((arg, i) => {
-    const m = /^(?:-X|--method)=?(.*)$/.exec(arg)
-    if (m) method = (m[1] || args[i + 1] || '').toUpperCase()
-  })
-  if (method !== null) return method === 'GET' ? Effect.NETWORK_READ : Effect.EXTERNAL_WRITE
-  const sendsFields = args.some((arg) => /^(?:-f|-F|--field|--raw-field|--input)(?:=|$)/.test(arg) || /^-[fF]./.test(arg))
+  let sendsFields = false
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? ''
+    if (!arg.startsWith('-')) continue
+    const long = arg.startsWith('--')
+    const name = long ? arg.split('=')[0] ?? arg : arg.slice(0, 2)
+    const attached = long ? (arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : undefined) : (arg.length > 2 ? arg.slice(2).replace(/^=/, '') : undefined)
+    const value = attached ?? (GH_API_VALUE_OPTIONS.has(name) ? args[++i] : undefined)
+    if (name === '-X' || name === '--method') method = String(value ?? '').toUpperCase()
+    if (['-f', '-F', '--field', '--raw-field', '--input'].includes(name)) sendsFields = true
+  }
+  if (method !== null) return method === 'GET' || method === 'HEAD' ? Effect.NETWORK_READ : Effect.EXTERNAL_WRITE
   return sendsFields ? Effect.EXTERNAL_WRITE : Effect.NETWORK_READ
+}
+
+const READ_METHOD = /^(?:GET|HEAD)$/i
+// curl short options whose value follows; letters after one of these are its value.
+const CURL_VALUE_SHORT = new Set('oOHAubceKxwrmEYyzQCPDU')
+
+/**
+ * curl writes when it sends a body (-d/-F/-T, --data*, --form*, --json,
+ * --upload-file) or a non-GET method, alone or inside a short-option cluster
+ * such as `-sSX POST`. Case matters: -f (fail) and -D (dump headers) send nothing.
+ *
+ * @param {string[]} args
+ */
+function classifyCurl(args) {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? ''
+    if (arg.startsWith('--')) {
+      const name = arg.split('=')[0] ?? arg
+      if (/^--(?:data|form|json|upload-file)/.test(name)) return Effect.EXTERNAL_WRITE
+      if (name === '--request') {
+        const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : args[i + 1]
+        if (!READ_METHOD.test(value ?? '')) return Effect.EXTERNAL_WRITE
+      }
+      continue
+    }
+    if (!/^-[^-]/.test(arg)) continue
+    for (let j = 1; j < arg.length; j += 1) {
+      const letter = arg[j] ?? ''
+      if ('dFT'.includes(letter)) return Effect.EXTERNAL_WRITE
+      if (letter === 'X') {
+        if (!READ_METHOD.test(arg.slice(j + 1) || args[i + 1] || '')) return Effect.EXTERNAL_WRITE
+        break
+      }
+      if (CURL_VALUE_SHORT.has(letter)) break
+    }
+  }
+  return Effect.NETWORK_READ
+}
+
+/** @param {string[]} args */
+function classifyWget(args) {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? ''
+    if (/^--(?:post-data|post-file|body-data|body-file)/.test(arg)) return Effect.EXTERNAL_WRITE
+    if (/^--method(?:=|$)/.test(arg)) {
+      const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : args[i + 1]
+      if (!READ_METHOD.test(value ?? '')) return Effect.EXTERNAL_WRITE
+    }
+  }
+  return Effect.NETWORK_READ
+}
+
+/**
+ * rsync touches another host when any operand is `host:path`, `user@host:path`
+ * or `rsync://`. Either direction is guarded; a download costs one prompt.
+ *
+ * @param {string[]} args
+ */
+function classifyRsync(args) {
+  const remote = args.some((arg) => !arg.startsWith('-') && /^(?:rsync:\/\/|[^/:]+:)/.test(arg))
+  return remote ? Effect.EXTERNAL_WRITE : Effect.LOCAL_EXECUTION
+}
+
+/**
+ * Subcommand rules for tools whose effect is named by a word anywhere in their
+ * arguments. Any destructive or write word decides, wherever it sits, so a
+ * global option the table does not know cannot hide it. With `reads`, only the
+ * listed subcommands pass; anything else is treated as a write.
+ *
+ * @type {Map<string, { destructive?: string[], writes?: string[], reads?: string[], valueOptions?: string[] }>}
+ */
+const SUBCOMMAND_RULES = new Map([
+  ['kubectl', {
+    destructive: ['delete', 'drain'],
+    writes: [
+      'apply', 'create', 'patch', 'replace', 'scale', 'autoscale', 'edit', 'set', 'label', 'annotate',
+      'rollout', 'exec', 'cp', 'run', 'expose', 'cordon', 'uncordon', 'taint', 'attach',
+      'port-forward', 'proxy', 'debug',
+    ],
+    reads: [
+      'get', 'describe', 'logs', 'top', 'explain', 'version', 'api-resources', 'api-versions',
+      'cluster-info', 'config', 'auth', 'diff', 'wait', 'events', 'completion', 'help', 'options',
+    ],
+    valueOptions: [
+      '--context', '--namespace', '-n', '--kubeconfig', '--cluster', '--user', '--username', '-s',
+      '--server', '--token', '--as', '--as-group', '--as-uid', '--request-timeout',
+      '--certificate-authority', '--client-certificate', '--client-key', '--cache-dir',
+      '--tls-server-name', '--password', '-v', '--v',
+    ],
+  }],
+  ['terraform', {
+    destructive: ['destroy', '-destroy'],
+    writes: ['apply', 'import', 'taint', 'untaint', 'force-unlock'],
+    reads: ['plan', 'validate', 'fmt', 'init', 'show', 'output', 'version', 'providers', 'graph', 'console', 'get'],
+  }],
+  ['docker', { writes: ['push'] }],
+  ['npm', { destructive: ['unpublish'], writes: ['publish'] }],
+  ['pnpm', { writes: ['publish'] }],
+  ['yarn', { writes: ['publish'] }],
+  ['twine', { writes: ['upload'] }],
+])
+
+/**
+ * @param {{ destructive?: string[], writes?: string[], reads?: string[], valueOptions?: string[] }} rule
+ * @param {string[]} args
+ * @returns {EffectClass}
+ */
+function classifySubcommand(rule, args) {
+  if (args.some((arg) => rule.destructive?.includes(arg))) return Effect.DESTRUCTIVE
+  if (args.some((arg) => rule.writes?.includes(arg))) return Effect.EXTERNAL_WRITE
+  if (!rule.reads) return Effect.LOCAL_EXECUTION
+  const sub = args[skipOptions(args, 0, new Set(rule.valueOptions ?? []))]
+  return sub !== undefined && rule.reads.includes(sub) ? Effect.NETWORK_READ : Effect.EXTERNAL_WRITE
 }
 
 /** @param {string[]} args */
@@ -174,39 +277,115 @@ function classifyRm(args) {
   return recursive && hasFlag(args, 'f', '--force') ? Effect.DESTRUCTIVE : Effect.LOCAL_EXECUTION
 }
 
+/** @type {Map<string, (args: string[]) => EffectClass>} */
+const PROGRAMS = new Map([
+  ['git', classifyGit],
+  ['gh', classifyGh],
+  ['rm', classifyRm],
+  ['curl', classifyCurl],
+  ['wget', classifyWget],
+  ['rsync', classifyRsync],
+  ['scp', () => Effect.EXTERNAL_WRITE],
+  ['sftp', () => Effect.EXTERNAL_WRITE],
+  ['find', (args) => (args.includes('-delete') ? Effect.DESTRUCTIVE : Effect.LOCAL_EXECUTION)],
+])
+
+// A word that still holds shell syntax came from quotes (`bash -c '...'`, `ssh host "..."`).
+const NESTED_COMMAND = /[\s;&|`]|\$\(/
+const MAX_NESTING = 8
+
 /**
  * Looks at every position in a command segment, not only the first word, so
  * `sudo rm -rf`, `xargs git push` and `bash -c 'git push'` are still seen.
  * A mention such as `echo git push` is over-classified; that costs a prompt.
  *
  * @param {string[]} tokens
+ * @param {number} depth
  * @returns {EffectClass}
  */
-function classifyCommandTokens(tokens) {
+function classifyCommandTokens(tokens, depth) {
   let effect = /** @type {EffectClass} */ (Effect.LOCAL_EXECUTION)
   tokens.forEach((token, i) => {
-    const program = token.split('/').at(-1)
+    const program = token.split('/').at(-1) ?? ''
     const args = tokens.slice(i + 1)
-    if (program === 'git') effect = stronger(effect, classifyGit(args))
-    else if (program === 'gh') effect = stronger(effect, classifyGh(args))
-    else if (program === 'rm') effect = stronger(effect, classifyRm(args))
-    else if (program === 'find' && args.includes('-delete')) effect = stronger(effect, Effect.DESTRUCTIVE)
+    const handler = PROGRAMS.get(program)
+    const rule = SUBCOMMAND_RULES.get(program)
+    if (handler) effect = stronger(effect, handler(args))
+    else if (rule) effect = stronger(effect, classifySubcommand(rule, args))
+    if (NESTED_COMMAND.test(token)) effect = stronger(effect, classifyShell(token, depth + 1))
   })
   return effect
 }
 
 /**
- * Command segments, split at shell separators and substitution boundaries,
- * each as whitespace tokens with quotes and backslashes removed.
+ * Splits a command into segments of words the way a POSIX shell would for this
+ * purpose: separators (`; & | newline ( ) \` { }` and `$(`) end a segment only
+ * outside quotes, quoted text keeps its word boundaries (including empty
+ * words), and backslash escapes the next character. Returns null when a quote
+ * is left open, since the word boundaries are then unknown.
  *
  * @param {string} command
- * @returns {string[][]}
+ * @returns {string[][] | null}
  */
-function commandSegments(command) {
-  return command
-    .split(/[;&|\n()`{}]|\$\(/)
-    .map((segment) => segment.split(/\s+/).map((token) => token.replace(/['"\\]/g, '')).filter(Boolean))
-    .filter((tokens) => tokens.length > 0)
+export function shellSegments(command) {
+  /** @type {string[][]} */
+  const segments = []
+  /** @type {string[]} */
+  let words = []
+  /** @type {string | null} */
+  let word = null
+  /** @type {string | null} */
+  let quote = null
+  const endWord = () => {
+    if (word !== null) words.push(word)
+    word = null
+  }
+  const endSegment = () => {
+    endWord()
+    if (words.length > 0) segments.push(words)
+    words = []
+  }
+  for (let i = 0; i < command.length; i += 1) {
+    const c = command[i] ?? ''
+    const next = command[i + 1] ?? ''
+    if (quote === "'") {
+      if (c === "'") quote = null
+      else word += c
+    } else if (quote === '"') {
+      if (c === '"') quote = null
+      else if (c === '\\' && '"\\$`\n'.includes(next) && next !== '') word += command[++i]
+      else word += c
+    } else if (c === '\\') {
+      if (next !== '\n' && next !== '') word = (word ?? '') + next
+      i += 1
+    } else if (c === "'" || c === '"') {
+      quote = c
+      word = word ?? ''
+    } else if (c === ' ' || c === '\t') {
+      endWord()
+    } else if (c === '$' && next === '(') {
+      endSegment()
+      i += 1
+    } else if (';&|\n()`{}'.includes(c)) {
+      endSegment()
+    } else {
+      word = (word ?? '') + c
+    }
+  }
+  if (quote !== null) return null
+  endSegment()
+  return segments
+}
+
+/**
+ * @param {string} command
+ * @param {number} depth
+ * @returns {EffectClass}
+ */
+function classifyShell(command, depth) {
+  const segments = depth > MAX_NESTING ? null : shellSegments(command)
+  if (segments === null) return Effect.UNKNOWN
+  return segments.map((tokens) => classifyCommandTokens(tokens, depth)).reduce(stronger, Effect.LOCAL_EXECUTION)
 }
 
 const MCP_DESTRUCTIVE = new Set([
@@ -252,11 +431,8 @@ export function classifyToolCall(tool, input = {}) {
  */
 export function classifyBash(command) {
   if (!command.trim()) return Effect.UNKNOWN
-  let effect = commandSegments(command).map(classifyCommandTokens).reduce(stronger, Effect.LOCAL_EXECUTION)
-  if (DESTRUCTIVE_BASH.some((pattern) => pattern.test(command))) effect = stronger(effect, Effect.DESTRUCTIVE)
-  if (EXTERNAL_WRITE_BASH.some((pattern) => pattern.test(command))) effect = stronger(effect, Effect.EXTERNAL_WRITE)
-  if (NETWORK_READ_BASH.some((pattern) => pattern.test(command))) effect = stronger(effect, Effect.NETWORK_READ)
-  return effect
+  const effect = classifyShell(command, 0)
+  return DESTRUCTIVE_BASH.some((pattern) => pattern.test(command)) ? Effect.DESTRUCTIVE : effect
 }
 
 /**
