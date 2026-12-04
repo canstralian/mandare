@@ -77,8 +77,8 @@ Sandbox also allows PyPI hosts so `pip install` works under
 
 ## MCP allowlist
 
-These MCP servers are permitted when configured in `.cursor/mcp.json` (or a
-local `mcp.json`):
+These MCP servers have wildcard tool grants when configured in
+`.cursor/mcp.json` (or a local `mcp.json`):
 
 - `filesystem`
 - `github`
@@ -86,14 +86,17 @@ local `mcp.json`):
 - `rif-replay`
 - `rif-policy`
 - `airtable`
-- `supabase`
 
 The committed `supabase` entry is a Cursor IDE connector for project
 `xbpujhxecuebpdizhnqp`. It is configuration, not a RIF authorization
 decision: it does not grant the runtime policy authority, does not replace
 `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` / `SUPABASE_ANON_KEY`, and does
 not make model output authoritative. Authentication still happens in Cursor
-when the operator connects the server. The declared feature set
+when the operator connects the server. Neither checked-in allowlist grants
+Supabase tools automatically. Require explicit human approval per operation;
+verify effective permissions, including any local or global overrides, before
+use. Remove any existing `Mcp(supabase:*)` grant from local configuration.
+The declared feature set
 (`docs`, `account`, `database`, `debugging`, `development`, `functions`,
 `branching`) is operator-supplied; treat write-capable features as
 human-supervised, consistent with ADR-0004's proposed read-only vs admin
@@ -113,5 +116,6 @@ Encoded in `.cursor/rules/rif-evidence-first.mdc` with `alwaysApply: true`.
   are denied and still prompt outside that set.
 - Adding a new documentation host requires editing both `.cursor/cli.json`
   (WebFetch) and `.cursor/sandbox.json` (networkPolicy), then updating this doc.
-  Adding a Cursor MCP connector also requires `.cursor/mcp.json` and a matching
-  `Mcp(<server>:*)` allowlist entry.
+  Register a project MCP connector in `.cursor/mcp.json`; registration and
+  authentication do not require or justify a wildcard tool grant. Keep
+  Supabase operations subject to explicit approval.

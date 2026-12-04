@@ -37,8 +37,7 @@
       "Mcp(rif-evidence:*)",
       "Mcp(rif-replay:*)",
       "Mcp(rif-policy:*)",
-      "Mcp(airtable:*)",
-      "Mcp(supabase:*)"
+      "Mcp(airtable:*)"
     ],
     "deny": [
       "Read(.env)",
