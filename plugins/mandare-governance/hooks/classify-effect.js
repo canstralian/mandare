@@ -353,7 +353,7 @@ export function shellSegments(command) {
       else word += c
     } else if (quote === '"') {
       if (c === '"') quote = null
-      else if (c === '\\' && '"\\$`\n'.includes(next) && next !== '') word += command[++i]
+      else if (c === '\\' && '"\\$`\n'.includes(next) && next !== '') word = (word ?? '') + (command[++i] ?? '')
       else word += c
     } else if (c === '\\') {
       if (next !== '\n' && next !== '') word = (word ?? '') + next

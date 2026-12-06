@@ -86,6 +86,7 @@ approving that exact call at that moment.
 |---|---|
 | Unit and contract tests (CI) | `claude plugin test plugins/mandare-governance` |
 | Manifest validation (CI) | `claude plugin validate .` and `claude plugin validate plugins/mandare-governance` |
+| Strict type-check of the classifier (CI) | `npx -y -p typescript@6.0.2 tsc --noEmit --allowJs --checkJs --strict --noUncheckedIndexedAccess --target es2022 --module nodenext --moduleResolution nodenext --skipLibCheck plugins/mandare-governance/hooks/classify-effect.js` |
 | Live smoke in real headless sessions | `plugins/.claude/skills/run-mandare-governance/smoke.sh` |
 | How the live plugin treats one command | `plugins/.claude/skills/run-mandare-governance/smoke.sh run '<command>'` |
 | Check the release tree before tagging | `git rev-parse <merge-commit>:plugins/mandare-governance` |
@@ -104,7 +105,7 @@ plugins/mandare-governance/
   tests/*.ts                   claude-code/testing suites (contract, adversarial, fail-closed, ...)
   evals/                       plugin eval cases (need a sandbox backend; UNVERIFIED here)
   README.md                    user-facing behaviour, non-claims, release procedure
-  SPEC.md                      this file
+  (spec: docs/MANDARE_GOVERNANCE_SPEC.md, kept outside the shipped plugin tree)
 plugins/.claude/skills/run-mandare-governance/   live smoke driver (shipped by neither plugin)
 .claude-plugin/marketplace.json                  lists the plugin as `mandare-governance@rif-runtime-marketplace`
 ```
@@ -173,7 +174,7 @@ Consumers (`canstralian/forge` and `canstralian/red-team-forge`) reference the p
 |---|---|
 | #185 → #187 merged into `main`; #193 merged (dependency security) | Open |
 | Mutation re-run on the current classifier | Not run since the tokenizer rewrite |
-| Strict `tsc` check on the current head | Not re-run (tooling lost when the container was replaced) |
+| Strict `tsc` check | The classifier is checked in CI. The hook module needs the Claude Code type declarations, which CI cannot obtain, so it is checked by hand |
 | `claude plugin eval` with a sandbox backend | UNVERIFIED |
 | Cross-process ledger serialization | Not provided; documented limit |
 | Signed tag on the merge commit, then `EXPECTED_SHA` in Forge #17 and on RTF `main` | Waiting on the merges |
@@ -182,7 +183,7 @@ Consumers (`canstralian/forge` and `canstralian/red-team-forge`) reference the p
 
 - **Ready for:** human decision. Confirm this spec, then Builder carries out the open items in §8.
 - **Open questions:**
-  - Should SPEC.md live in the plugin? Adding it changes the plugin tree hash (the tag target).
-  - Should mutation testing and `tsc` become CI jobs rather than manual steps?
+  - None. The spec lives outside the plugin tree. CI type-checks the classifier; mutation testing
+    stays a manual pre-release step.
 - **Do not proceed if:** #187 changes the effect mapping or approval semantics after this was
   written. Re-check §2 first.

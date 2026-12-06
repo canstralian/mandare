@@ -22,3 +22,5 @@ jobs:
       - run: claude plugin validate .
       - run: claude plugin validate plugins/mandare-governance
       - run: claude plugin test plugins/mandare-governance
+      # The pure classifier has no engine imports, so it can be type-checked without Claude Code's declarations.
+      - run: npx --yes -p typescript@6.0.2 tsc --noEmit --allowJs --checkJs --strict --noUncheckedIndexedAccess --target es2022 --module nodenext --moduleResolution nodenext --skipLibCheck plugins/mandare-governance/hooks/classify-effect.js
