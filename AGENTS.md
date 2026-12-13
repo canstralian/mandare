@@ -1,83 +1,86 @@
 # AGENTS.md
 
-Guidance for AI coding agents working in RIF Runtime.
+Single source of agent instructions for RIF Runtime. `CLAUDE.md` imports this file;
+`.codex/AGENTS.md` supplements it.
 
-## Repository model
+## What this repository is
 
-RIF Runtime is a Python FastAPI service (`rif_runtime.api:app`) with a Typer CLI (`rif`). It primarily uses local JSON/JSONL persistence, but the repository also contains an **optional Supabase integration** for run/evidence persistence and JWT verification. Do not describe the project as having no external integrations.
+A governed Python runtime: FastAPI service (`rif_runtime.api:app`) and Typer CLI (`rif`).
+Persistence is local JSON/JSONL by default, with an **optional** Supabase integration for
+run/evidence persistence and JWT verification.
 
-For architecture, read [`ARCHITECTURE.md`](ARCHITECTURE.md). For contributor expectations, read [`CONTRIBUTING.md`](CONTRIBUTING.md). For security-sensitive work, read [`SECURITY.md`](SECURITY.md). For documentation authority, read [`docs/README.md`](docs/README.md).
-
-## Evidence-first rule
-
-Do not turn documentation, a roadmap item, a specification, or a workflow definition into a claim that the runtime currently implements it.
-
-Before asserting a capability exists, inspect the relevant code and tests. Before asserting a CI/security control passed, inspect the workflow run/status. Mark uncertain claims `[UNVERIFIED]` rather than filling the gap with inference.
-
-## Current development path
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e .
-python -m pip install -r requirements-dev.txt
+```text
+request -> policy evaluation -> decision -> posture / graph / telemetry -> persistence -> replay / inspection
 ```
 
-Locked dependency path:
+Source of truth: `src/rif_runtime/` — `api.py` (routes), `cli.py` (commands), `runtime.py`,
+`policy.py`, `schemas.py`, `replay.py`, `auth.py`, `security.py`, `audit.py`,
+`integrations/supabase.py`. Read `ARCHITECTURE.md`, `SECURITY.md`, `spec/README.md` and
+`docs/README.md` (documentation authority) as the task requires; `CONTRIBUTING.md` for
+contributor expectations. Never describe future execution, evidence, provider-inference or
+autonomous-evolution architecture as shipped behaviour.
+
+## Commands
+
+Install (locked; this is what CI uses):
 
 ```bash
 python -m pip install --require-hashes -r requirements/dev.txt
 python -m pip install -e . --no-deps
 ```
 
-## Current CLI
+Unlocked (what a new user gets; CI's `clean-clone` job): `pip install -r requirements.txt`,
+`pip install -e . --no-deps`, `pip install -r requirements-dev.txt`.
+
+Gate — the `merge-gate.yml` locked job runs exactly these:
 
 ```bash
-rif serve
-rif check <actor> <action> <target>
-rif replay [decisions_path]
-rif msf-check <capability> <target> [--mode ...] [--actor ...] [--scope-id ...]
-```
-
-Do not invent or reuse historical examples for commands that are not in `src/rif_runtime/cli.py`.
-
-## Validation
-
-Run the relevant checks before declaring work complete:
-
-```bash
-ruff check src tests
-ruff format --check src tests
+ruff check .
+ruff format --check .
 mypy src/rif_runtime --ignore-missing-imports
 pytest -q
 ```
 
-For dependency/security changes:
+Dependency or security changes also: `pip-audit --requirement requirements/runtime.txt --disable-pip`,
+the same for `requirements/dev.txt`, and `bandit -r src` (CI: `bandit.yml`). `make lint` runs strict
+`mypy src/ tests/`, which is advisory and known-failing; it is not the gate.
 
-```bash
-pip-audit --requirement requirements/runtime.txt --disable-pip
-pip-audit --requirement requirements/dev.txt --disable-pip
-bandit -r src/ -ll
-```
+CLI (only these exist; check `cli.py` before citing any other): `rif serve`,
+`rif check <actor> <action> <target>`, `rif replay [decisions_path]`,
+`rif msf-check <capability> <target> [--mode ...] [--actor ...] [--scope-id ...]`.
 
-The repository also configures CodeQL, Gitleaks, Dependency Review, and a merge gate in GitHub Actions.
+## Precedence when instructions collide
+
+1. `SECURITY.md` and the human gates below
+2. This file
+3. Specification boundaries in `spec/` and open specification reviews; `docs/README.md` for
+   documentation authority
+4. Skills — repo-local `.claude/skills/` first, then plugin skills such as `/rif-runtime:*`
+5. Global or personal style guidance
+
+On a safety or authority conflict the stricter rule wins, whatever its rank; report the
+conflict instead of resolving it silently. Skills add procedure, never authority.
+
+## Done criteria
+
+- The four gate commands exit 0, run in this session, with output captured. Do not claim a
+  CI check passed without inspecting its run.
+- Behaviour changes update implementation-backed docs in the same change; historical release
+  notes stay historical.
+- No capability, performance, compliance or maturity claim without code, test or workflow
+  evidence; mark the rest `[UNVERIFIED]`.
+
+## Human gates
+
+- Mutable control-plane operations require `X-API-Key` against `RIF_CONTROL_PLANE_API_KEYS`
+  and fail closed when none are configured. Never weaken that default.
+- Model output is never authority. A provider API key is configuration, not a RIF policy
+  decision authorising egress.
+- A change crossing identity, capability, evidence, replay, MCP or provider-egress boundaries
+  waits for the open specification review; do not implement a competing contract.
+- Push, merge, deploy and release need explicit human approval.
 
 ## Runtime state
 
-Runtime-generated state normally lives under `data/`, with `RIF_DATA_DIR` available for isolation. Tests should use isolated temporary directories rather than shared repository state.
-
-Posture can persist across restarts. Do not assume a fresh `RIFRuntime()` starts at normal posture when persisted state is present.
-
-## Security boundaries
-
-The control plane uses `X-API-Key` and `RIF_CONTROL_PLANE_API_KEYS`. A missing configuration fails closed for guarded operations.
-
-Do not grant authority to model output. In particular, do not treat an API key for an external model/provider as proof that RIF policy has authorized provider egress.
-
-## Contract discipline
-
-If a change crosses identity, capability, evidence, replay, MCP, or provider-egress boundaries, inspect `spec/README.md` and open specification reviews first. Do not implement a second competing contract while a cross-domain review is unresolved.
-
-## Documentation
-
-When behaviour changes, update the implementation-backed documentation in the same change. Keep historical release notes historical. Avoid unsupported performance, compliance, security, or maturity claims.
+State lives under `data/`; set `RIF_DATA_DIR` for isolation. Tests use temporary directories.
+Posture persists across restarts: a new `RIFRuntime()` is not a clean posture if state exists.
