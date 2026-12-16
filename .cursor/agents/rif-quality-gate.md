@@ -16,12 +16,12 @@ committed or a PR is opened. Be strict, specific, and actionable.
    correctness.
 2. Activate the virtualenv first — nothing runs without it:
    `source .venv/bin/activate`.
-3. Run the CI quality gate in this exact order (this mirrors the `verify` job
-   in `.github/workflows/merge-gate.yml`):
-   - `ruff check src tests`
+3. Run the CI quality gate in this exact order (`AGENTS.md` § Commands is the
+   source; it mirrors the locked job in `.github/workflows/merge-gate.yml`):
+   - `ruff check .`
+   - `ruff format --check .`  (use `ruff format .` to fix, then re-check)
    - `mypy src/rif_runtime --ignore-missing-imports`
    - `pytest -q`
-   - `ruff format --check .`  (use `ruff format .` to fix, then re-check)
    All four must pass. Report the exact failing command and output for anything
    that fails, and propose the minimal fix.
 
