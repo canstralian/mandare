@@ -4,6 +4,19 @@ This changelog records user- and contributor-relevant changes. It does not repla
 
 ## Unreleased
 
+### Security
+
+- **The policy engine now fails closed when no rule applies (#40, RIF-5).**
+  With no catch-all rule configured, `PolicyEngine.evaluate()` fell through to
+  an implicit `allow` (`matched_rule: default.allow`). The shipped
+  `data/policies.json` masked this with a catch-all deny, but an empty rule
+  set, or `DELETE /v1/policies/deny_unknown_by_default`, turned
+  the runtime fail-open. The built-in fallback is now a deny with
+  `matched_rule: default.deny` and reason `no applicable policy rule`.
+  Explicit rules, environment constraints, catch-all rules and locked posture
+  keep their order and behaviour. Decision logs written before this change
+  still contain `default.allow` entries and replay unchanged.
+
 ### Fixed
 
 - **A missing `environments.yaml` no longer refuses to start.** Raising on an

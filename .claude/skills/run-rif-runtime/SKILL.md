@@ -147,7 +147,7 @@ python .claude/skills/run-rif-runtime/drive_capability_layer.py
 Expected output:
 
 ```text
-policy decision: allow (allowed by constraints)
+policy decision: allow (demo: echo capability explicitly allowed)
 execution status: succeeded
 execution output: {"actor": "agent:demo", "action": "ping", "parameters": {"payload": "hello from the run-skill driver"}}
 ---
@@ -169,7 +169,9 @@ The script does three things, all worth reading before extending this layer:
    all. Always call `evaluate()` first and check `decision.decision ==
    Decision.allow` yourself, as the script does.
 2. **Both policy outcomes are exercised, not just the happy path.**
-   `run_allowed_echo()` raises if `Posture.normal` ever unexpectedly denies,
+   `run_allowed_echo()` passes an explicit allow rule for `capability.echo`
+   (the engine fails closed, so no rule means `default.deny`) and raises if
+   that request is ever unexpectedly denied,
    and `run_locked_posture_denial()` demonstrates the deny path explicitly
    with `Posture.locked` — which `PolicyEngine.evaluate()` denies
    unconditionally as its first check, before any capability is resolved.
