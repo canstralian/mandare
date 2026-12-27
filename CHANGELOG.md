@@ -6,6 +6,14 @@ This changelog records user- and contributor-relevant changes. It does not repla
 
 ### Fixed
 
+- **A posture reset no longer undoes itself on the next decision.** Denials
+  from before `POST /v1/posture/reset` stayed in the 60-minute reflexive count,
+  so after a 20-denial lock the first request following a reset, even an
+  allowed one, re-locked the runtime. Lowering posture through
+  `/v1/posture/reset` or `/v1/posture/{posture}` now starts a new escalation
+  count. Thresholds are unchanged, every kind of denial still counts, and
+  telemetry, drift and the decision log keep the earlier denials.
+
 - **A missing `environments.yaml` no longer refuses to start.** Raising on an
   unknown environment name is right when the file exists and omits it; it was
   wrong when there is no file at all, because the fallback config invented its
