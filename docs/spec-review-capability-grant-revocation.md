@@ -106,7 +106,7 @@ Instance ends: every grant it issued is unusable, whatever its state.
 ### 6.2 Consume
 - Existing broker checks run first, in their current order. The new checks in §8 follow the signature check.
 - Check and consume happen under one lock, together with revocation.
-- `GRANT_CONSUMED` is written durably before `allow` is returned. If the write fails, the result is `deny` and the grant is withdrawn.
+- `GRANT_CONSUMED` is written durably before `allow` is returned. If the write fails, the result is `deny`, the grant's terminal state is `REVOKED`, and no `GRANT_REVOKED` record is attempted (see §7.2).
 - A crash after consumption leaves the grant spent. The operator must approve again.
 - A dry run (`record=False`) MUST NOT consume a grant. Its result is not authority.
 
@@ -133,13 +133,16 @@ A grant expires when **either** its wall-clock expiry **or** its elapsed-time de
 - `decisions.jsonl` keeps its current no-`fsync` contract.
 - Token signatures and signing keys MUST NOT be written to it.
 - Before each append, the instance checks that the file is the same one it last wrote, at the size it last wrote. A mismatch enters `HOLD`.
+- Any failed append also enters `HOLD`, because the record may or may not have reached the disk. Withdrawals already made in memory stand.
 
 ### 7.3 Startup
 | Ledger condition | Result |
 |---|---|
-| Absent | Create it, append `INSTANCE_STARTED`, `READY` |
-| Verifies | Append `INSTANCE_STARTED`, `READY` |
+| Absent | Create it and append `INSTANCE_STARTED`; status becomes `READY` |
+| Verifies | Append `INSTANCE_STARTED`; status becomes `READY` |
 | Torn, malformed or chain broken | `HOLD`. The file is not modified. |
+
+`READY` and `HOLD` are in-memory status, not ledger events.
 
 Recovery from `HOLD` requires an operator to archive the ledger and restart. Automatic repair is forbidden, because it would destroy evidence.
 
@@ -170,10 +173,10 @@ Both require `ControlPlaneAuth`.
 
 | Route | Outcomes |
 |---|---|
-| `POST /v1/mcp/metasploit/token/revoke` | `REVOKED`, `ALREADY_REVOKED`, `ALREADY_SPENT`, `EXPIRED`, `UNKNOWN_GRANT` |
-| `POST /v1/mcp/metasploit/token/revoke-all` | `REVOKED`, with the number withdrawn |
+| `POST /v1/mcp/metasploit/token/revoke` | `REVOKED`, `ALREADY_REVOKED`, `ALREADY_SPENT`, `EXPIRED`, `UNKNOWN_GRANT`, `NO_AUTHORITY` |
+| `POST /v1/mcp/metasploit/token/revoke-all` | `REVOKED`, with the number withdrawn; or `NO_AUTHORITY` |
 
-Every response carries `durable: true|false`. `UNKNOWN_GRANT` MUST NOT be reported as success. `ALREADY_SPENT` tells the operator that work may have started.
+Every response carries `durable: true|false`. `UNKNOWN_GRANT` and `NO_AUTHORITY` MUST NOT be reported as success. A process that is not the authority instance returns `NO_AUTHORITY`. An authority instance in `HOLD` still withdraws grants in memory and returns `durable: false`. `ALREADY_SPENT` tells the operator that work may have started.
 
 ### 8.3 Ledger record schema
 
@@ -279,7 +282,9 @@ Tests MUST run against Mandare's own classes. A reference implementation does no
 | A-18 | A dry run neither consumes a grant nor writes to the ledger. |
 | A-19 | Revoking an unknown grant returns `UNKNOWN_GRANT`; repeating a revoke returns `ALREADY_REVOKED` and adds no record. |
 | A-20 | Every record matches §8.3, and no signature or key appears in the ledger. |
-| A-21 | Existing `decisions.jsonl` fixtures and replay output are unchanged. |
+| A-21 | A process that is not the authority instance returns `NO_AUTHORITY` for revoke and revoke-all, never `REVOKED` or `UNKNOWN_GRANT`. |
+| A-22 | After any failed append the instance is in `HOLD`; revoking still withdraws grants in memory. |
+| A-23 | Existing `decisions.jsonl` fixtures and replay output are unchanged. |
 
 Crash criteria (A-05, A-08, A-09) MUST kill a real process. Raising an exception in-process is not a crash test. No test in this list proves survival of power loss; that claim needs separate evidence.
 
