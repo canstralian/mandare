@@ -1,0 +1,27 @@
+name: Governance plugin
+
+on:
+  pull_request:
+    paths:
+      - '.claude/**'
+      - '.claude-plugin/**'
+      - '.github/workflows/governance-plugin.yml'
+  push:
+    branches: [main]
+    paths:
+      - '.claude/**'
+      - '.claude-plugin/**'
+      - '.github/workflows/governance-plugin.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332  # v4
+        with: { persist-credentials: false }
+      - run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.292
+      - run: claude plugin validate .claude
+      - run: claude plugin validate .
