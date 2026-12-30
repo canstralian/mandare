@@ -40,6 +40,7 @@ dependencies = [
     "rich",
     "httpx",
     "cryptography",
+    "certifi>=2026.10.18",
 ]
 
 [project.optional-dependencies]
@@ -79,6 +80,8 @@ dev = [
     # Security
     "bandit>=1.8,<2.0",
     "pip-audit>=2.7,<3.0",
+    "filelock>=4.3.0",
+    "msgpack>=1.2.3",
 ]
 
 [project.scripts]
