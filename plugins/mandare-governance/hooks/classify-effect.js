@@ -73,6 +73,24 @@ function stronger(a, b) {
 const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix'])
 const GH_VALUE_OPTIONS = new Set(['-R', '--repo', '--hostname'])
 
+// Built-in git subcommands. Any other word is an alias (`-c alias.p=push`, ~/.gitconfig)
+// or an external `git-*` program, so what it does is unknown. Git ignores aliases
+// that shadow a built-in, so a word in this set means the built-in.
+const GIT_BUILTINS = new Set([
+  'add', 'am', 'annotate', 'apply', 'archive', 'bisect', 'blame', 'branch', 'bundle', 'cat-file',
+  'check-attr', 'check-ignore', 'check-mailmap', 'check-ref-format', 'checkout', 'checkout-index',
+  'cherry', 'cherry-pick', 'clean', 'clone', 'column', 'commit', 'commit-graph', 'commit-tree',
+  'config', 'count-objects', 'describe', 'diff', 'diff-files', 'diff-index', 'diff-tree',
+  'difftool', 'fetch', 'for-each-ref', 'format-patch', 'fsck', 'gc', 'grep', 'hash-object', 'help',
+  'init', 'interpret-trailers', 'log', 'ls-files', 'ls-remote', 'ls-tree', 'maintenance', 'merge',
+  'merge-base', 'merge-file', 'merge-tree', 'mergetool', 'mktag', 'mktree', 'mv', 'name-rev',
+  'notes', 'pack-refs', 'prune', 'pull', 'push', 'range-diff', 'read-tree', 'rebase', 'reflog',
+  'remote', 'repack', 'replace', 'rerere', 'reset', 'restore', 'rev-list', 'rev-parse', 'revert',
+  'rm', 'send-email', 'shortlog', 'show', 'show-branch', 'show-ref', 'sparse-checkout', 'stash',
+  'status', 'submodule', 'switch', 'symbolic-ref', 'tag', 'update-index', 'update-ref', 'var',
+  'verify-commit', 'verify-tag', 'version', 'whatchanged', 'worktree', 'write-tree',
+])
+
 // gh subcommands that only read. Any other gh subcommand needs approval.
 const GH_READ = new Set([
   'view', 'list', 'ls', 'status', 'checks', 'diff', 'watch', 'download', 'clone', 'checkout',
@@ -113,7 +131,7 @@ function classifyGit(args) {
   if (sub === 'reset' && rest.includes('--hard')) return Effect.DESTRUCTIVE
   if (sub === 'clean' && hasFlag(rest, 'f', '--force')) return Effect.DESTRUCTIVE
   if (sub === 'fetch' || sub === 'ls-remote') return Effect.NETWORK_READ
-  return Effect.LOCAL_EXECUTION
+  return sub === undefined || GIT_BUILTINS.has(sub) ? Effect.LOCAL_EXECUTION : Effect.UNKNOWN
 }
 
 /** @param {string[]} args */
@@ -128,6 +146,10 @@ function classifyGh(args) {
   if (sub !== undefined && GH_READ.has(sub)) return Effect.NETWORK_READ
   return Effect.EXTERNAL_WRITE
 }
+
+// gh api short options that take a value; in a cluster such as `-iXDELETE` the rest is that value.
+const GH_API_VALUE_SHORT = new Set('XHfFqtp')
+const GH_API_FIELD = new Set(['-f', '-F', '--field', '--raw-field', '--input'])
 
 const GH_API_VALUE_OPTIONS = new Set([
   '-X', '--method', '-H', '--header', '-f', '-F', '--field', '--raw-field', '--input',
@@ -146,13 +168,23 @@ function classifyGhApi(args) {
   let sendsFields = false
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] ?? ''
-    if (!arg.startsWith('-')) continue
-    const long = arg.startsWith('--')
-    const name = long ? arg.split('=')[0] ?? arg : arg.slice(0, 2)
-    const attached = long ? (arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : undefined) : (arg.length > 2 ? arg.slice(2).replace(/^=/, '') : undefined)
+    if (!arg.startsWith('-') || arg === '-') continue
+    /** @type {string} */ let name
+    /** @type {string | undefined} */ let attached
+    if (arg.startsWith('--')) {
+      name = arg.split('=')[0] ?? arg
+      attached = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : undefined
+    } else {
+      // Boolean letters (`-i`) may precede the one that takes a value.
+      let j = 1
+      while (j < arg.length && !GH_API_VALUE_SHORT.has(arg[j] ?? '')) j += 1
+      if (j >= arg.length) continue
+      name = `-${arg[j]}`
+      attached = arg.length > j + 1 ? arg.slice(j + 1).replace(/^=/, '') : undefined
+    }
     const value = attached ?? (GH_API_VALUE_OPTIONS.has(name) ? args[++i] : undefined)
     if (name === '-X' || name === '--method') method = String(value ?? '').toUpperCase()
-    if (['-f', '-F', '--field', '--raw-field', '--input'].includes(name)) sendsFields = true
+    if (GH_API_FIELD.has(name)) sendsFields = true
   }
   if (method !== null) return method === 'GET' || method === 'HEAD' ? Effect.NETWORK_READ : Effect.EXTERNAL_WRITE
   return sendsFields ? Effect.EXTERNAL_WRITE : Effect.NETWORK_READ
@@ -266,8 +298,9 @@ const SUBCOMMAND_RULES = new Map([
 function classifySubcommand(rule, args) {
   if (args.some((arg) => rule.destructive?.includes(arg))) return Effect.DESTRUCTIVE
   if (args.some((arg) => rule.writes?.includes(arg))) return Effect.EXTERNAL_WRITE
-  if (!rule.reads) return Effect.LOCAL_EXECUTION
   const sub = args[skipOptions(args, 0, new Set(rule.valueOptions ?? []))]
+  if (sub !== undefined && EXPANSION.test(sub)) return Effect.UNKNOWN
+  if (!rule.reads) return Effect.LOCAL_EXECUTION
   return sub !== undefined && rule.reads.includes(sub) ? Effect.NETWORK_READ : Effect.EXTERNAL_WRITE
 }
 
@@ -294,6 +327,15 @@ const PROGRAMS = new Map([
 const NESTED_COMMAND = /[\s;&|`]|\$\(/
 const MAX_NESTING = 8
 
+// A parameter expansion (`$G`, `${CMD}`, `$1`); its value is not known until the shell runs.
+const EXPANSION = /\$[A-Za-z_{0-9@*#?!$-]/
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
+// Words after which the next word is run as a command.
+const RUNS_NEXT = new Set([
+  'sudo', 'doas', 'env', 'exec', 'command', 'builtin', 'xargs', 'nohup', 'time', 'nice', 'timeout',
+  'eval', '-c',
+])
+
 /**
  * Looks at every position in a command segment, not only the first word, so
  * `sudo rm -rf`, `xargs git push` and `bash -c 'git push'` are still seen.
@@ -305,8 +347,12 @@ const MAX_NESTING = 8
  */
 function classifyCommandTokens(tokens, depth) {
   let effect = /** @type {EffectClass} */ (Effect.LOCAL_EXECUTION)
+  const start = tokens.findIndex((token) => !ASSIGNMENT.test(token))
   tokens.forEach((token, i) => {
     const program = token.split('/').at(-1) ?? ''
+    // `$G push`, `sudo $CMD`, `eval "$X"`: the program that runs is not in the text.
+    const runsHere = i === start || RUNS_NEXT.has((tokens[i - 1] ?? '').split('/').at(-1) ?? '')
+    if (runsHere && EXPANSION.test(token)) effect = stronger(effect, Effect.UNKNOWN)
     const args = tokens.slice(i + 1)
     const handler = PROGRAMS.get(program)
     const rule = SUBCOMMAND_RULES.get(program)
@@ -366,6 +412,12 @@ export function shellSegments(command) {
     } else if (c === '$' && next === '(') {
       endSegment()
       i += 1
+    } else if (c === '$' && next === '{' && /^\$\{[^}`$]*\}/.test(command.slice(i))) {
+      // `${NAME}` is one word, not the `{` of a group. One holding `$(` or a backtick
+      // is left to the separators below, so the command inside it is still seen.
+      const close = command.indexOf('}', i)
+      word = (word ?? '') + command.slice(i, close + 1)
+      i = close
     } else if (';&|\n()`{}'.includes(c)) {
       endSegment()
     } else {

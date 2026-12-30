@@ -66,3 +66,47 @@ test('maps this build\'s read-only built-ins and keeps every other unmapped tool
   expect(classifyMcp('mcp__github__pull_request_read')).toBe(Effect.NETWORK_READ)
   expect(classifyMcp('mcp__github__request_copilot_review')).toBe(Effect.UNKNOWN)
 })
+
+test('git aliases and external git-* commands are unknown, built-ins keep their class', async () => {
+  for (const command of [
+    'git -c alias.p=push p origin main',
+    "git -c alias.x='!git push -f' x",
+    'git --config-env=alias.p=GIT_ALIAS p origin',
+    'git p origin main',
+    'git lfs push origin main',
+  ]) {
+    expect(classifyBash(command)).toBe(Effect.UNKNOWN)
+  }
+  expect(classifyBash('git -c color.ui=always log --oneline')).toBe(Effect.LOCAL_EXECUTION)
+  expect(classifyBash('git status')).toBe(Effect.LOCAL_EXECUTION)
+  expect(classifyBash('git')).toBe(Effect.LOCAL_EXECUTION)
+})
+
+test('a program or subcommand named by a parameter expansion is unknown', async () => {
+  for (const command of [
+    'G=git; $G push --force',
+    '${CMD} push',
+    '"$G" push',
+    'git $x origin',
+    'git ${x} origin',
+    'x=push; git "$x" origin',
+    'sudo $X',
+    'eval "$CMD"',
+    'bash -c "$CMD"',
+    'docker $x',
+  ]) {
+    expect(classifyBash(command)).toBe(Effect.UNKNOWN)
+  }
+  expect(classifyBash('echo $HOME ${PWD}')).toBe(Effect.LOCAL_EXECUTION)
+  expect(classifyBash('FOO=1 make test')).toBe(Effect.LOCAL_EXECUTION)
+  expect(classifyBash('echo ${X:-$(git push)}')).toBe(Effect.EXTERNAL_WRITE)
+  expect(classifyBash('{ git push; }')).toBe(Effect.EXTERNAL_WRITE)
+})
+
+test('gh api reads a method or field flag inside a short-option cluster', async () => {
+  expect(classifyBash('gh api -iXDELETE repos/o/r')).toBe(Effect.EXTERNAL_WRITE)
+  expect(classifyBash('gh api -if title=x repos/o/r/issues')).toBe(Effect.EXTERNAL_WRITE)
+  expect(classifyBash('gh api -iF a=1 repos/o/r/issues')).toBe(Effect.EXTERNAL_WRITE)
+  expect(classifyBash('gh api -iXGET repos/o/r')).toBe(Effect.NETWORK_READ)
+  expect(classifyBash('gh api -i repos/o/r')).toBe(Effect.NETWORK_READ)
+})
