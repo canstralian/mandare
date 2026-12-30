@@ -70,7 +70,7 @@ def test_serve_flags_override_settings(monkeypatch):
 
 
 def test_every_documented_command_is_registered():
-    """CLAUDE.md and docs/cli-reference.md list these four."""
+    """AGENTS.md and docs/cli-reference.md list these four."""
     registered = {
         command.name or command.callback.__name__ for command in app.registered_commands
     }
