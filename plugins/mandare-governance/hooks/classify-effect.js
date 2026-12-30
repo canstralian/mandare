@@ -123,7 +123,7 @@ function classifyGit(args) {
   const sub = args[at]
   const rest = args.slice(at + 1)
   if (sub === 'push') {
-    const removes = rest.some((arg) => /^--(?:force|delete|mirror|prune)/.test(arg) || /^-[A-Za-z]*[fd][A-Za-z]*$/.test(arg))
+    const removes = rest.some((arg) => /^--(?:force|delete|mirror|prune)/.test(arg) || (/^-[A-Za-z]+$/.test(arg) && /[fd]/.test(arg)))
       || rest.some((arg) => /^[+:]./.test(arg))
     return removes ? Effect.DESTRUCTIVE : Effect.EXTERNAL_WRITE
   }
@@ -391,7 +391,8 @@ export function shellSegments(command) {
     if (words.length > 0) segments.push(words)
     words = []
   }
-  for (let i = 0; i < command.length; i += 1) {
+  let i = 0
+  while (i < command.length) {
     const c = command[i] ?? ''
     const next = command[i + 1] ?? ''
     if (quote === "'") {
@@ -423,6 +424,7 @@ export function shellSegments(command) {
     } else {
       word = (word ?? '') + c
     }
+    i += 1
   }
   if (quote !== null) return null
   endSegment()
@@ -437,7 +439,7 @@ export function shellSegments(command) {
 function classifyShell(command, depth) {
   const segments = depth > MAX_NESTING ? null : shellSegments(command)
   if (segments === null) return Effect.UNKNOWN
-  return segments.map((tokens) => classifyCommandTokens(tokens, depth)).reduce(stronger, Effect.LOCAL_EXECUTION)
+  return segments.map((tokens) => classifyCommandTokens(tokens, depth)).reduce((a, b) => stronger(a, b), Effect.LOCAL_EXECUTION)
 }
 
 const MCP_DESTRUCTIVE = new Set([
@@ -523,7 +525,14 @@ export function stableStringify(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
   if (Array.isArray(value)) return '[' + value.map(stableStringify).join(',') + ']'
   const record = /** @type {Record<string, unknown>} */ (value)
-  return '{' + Object.keys(record).sort().map((key) => JSON.stringify(key) + ':' + stableStringify(record[key])).join(',') + '}'
+  return '{' + Object.keys(record).sort(byCodeUnit).map((key) => JSON.stringify(key) + ':' + stableStringify(record[key])).join(',') + '}'
+}
+
+// Code-unit order, as the default sort did; locale order would change existing fingerprints.
+/** @param {string} a @param {string} b */
+function byCodeUnit(a, b) {
+  if (a === b) return 0
+  return a < b ? -1 : 1
 }
 
 export const MAX_REVIEW_CHARS = 4000
