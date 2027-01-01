@@ -19,6 +19,28 @@ The repository's `.github/workflows/release.yml` performs:
 5. Python package build;
 6. GitHub Release publication with generated release notes.
 
+The whole job runs in the `release` environment, so it waits for any approval
+that environment requires before the first step. Approving starts verification; it
+does not skip it, and a failed check still prevents publication.
+
+### Release environment
+
+The approval lives in repository settings, not in the workflow file. An admin must
+create the environment **before** the first tag is pushed. If it does not exist,
+GitHub creates it with no protection rules and the release runs without waiting.
+
+In **Settings > Environments > New environment**, name it `release` and set:
+
+| Setting | Value | Reason |
+|---|---|---|
+| Required reviewers | At least one maintainer | Holds the job until someone approves |
+| Prevent self-review | Off while there is one reviewer | Otherwise that reviewer cannot approve a tag they pushed |
+| Allow administrators to bypass | Off | Otherwise an admin can skip the approval |
+| Deployment branches and tags | Selected, with a **tag** rule `v*` | Blocks branches and other tags from using the environment |
+
+With a single maintainer this is a deliberate pause before publishing, not an
+independent review.
+
 That is the current release automation. It is not a complete software-supply-chain attestation system.
 
 ## Current artefacts
@@ -39,6 +61,7 @@ Those are future hardening items.
 Before tagging:
 
 ```text
+- [ ] The `release` environment exists and requires a reviewer
 - [ ] Version in pyproject.toml is intentional
 - [ ] Relevant tests and security checks are green
 - [ ] Documentation reflects the intended release state
