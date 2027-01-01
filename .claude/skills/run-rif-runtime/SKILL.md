@@ -133,10 +133,11 @@ these are gitignored, so this is expected and harmless.
 `src/rif_runtime/execution/` (`ExecutionKernel`, `ExecutionManifest`,
 `ExecutionResult`) plus `src/rif_runtime/capabilities/` (`Capability`,
 `CapabilityRegistry`, the built-in `EchoCapability`) is a second, **separate**
-execution path from the one above. It is not reachable through `rif serve` or
-the `rif` CLI today — `ExecutionKernel`/`ExecutionManifest`/`CapabilityRegistry`
-are not imported anywhere in `api.py`, `runtime.py`, or `cli.py`. The only way
-to drive it is direct Python invocation, which is what this section documents.
+execution path from the one above. `RIFRuntime.execute_capability()` in
+`runtime.py` is its governed entry point. It is not reachable through
+`rif serve` or the `rif` CLI today — neither `api.py` nor `cli.py` calls it.
+The only way to drive it is direct Python invocation, which is what this
+section documents.
 This is the seam any future capability adapter (e.g. a Hugging Face inference
 provider) registers into — see `.claude/skills/run-rif-runtime/drive_capability_layer.py`.
 
@@ -147,11 +148,13 @@ python .claude/skills/run-rif-runtime/drive_capability_layer.py
 Expected output:
 
 ```text
-policy decision: allow (demo: echo capability explicitly allowed)
+policy decision: allow (demo: echo ping explicitly allowed)
+evaluated action: ping
 execution status: succeeded
 execution output: {"actor": "agent:demo", "action": "ping", "parameters": {"payload": "hello from the run-skill driver"}}
 ---
 policy decision: deny (runtime locked)
+evaluated action: ping
 execution skipped: policy denied
 ---
 CapabilityNotFoundError (expected): Unknown capability: huggingface.infer
@@ -159,32 +162,27 @@ CapabilityNotFoundError (expected): Unknown capability: huggingface.infer
 
 The script does three things, all worth reading before extending this layer:
 
-1. **Policy-then-execute, wired manually.** `PolicyEngine.evaluate()` and
-   `ExecutionKernel.execute()` are two independent calls in the script, not
-   one governed call — `ExecutionKernel.execute()` on its own does **not**
-   consult the policy engine; it only resolves the named capability from the
-   registry and calls `.execute()` on it (`execution/kernel.py:20`). Skipping
-   the `PolicyEngine.evaluate()` call and going straight to
-   `kernel.execute()` will run an unauthorized capability with no gate at
-   all. Always call `evaluate()` first and check `decision.decision ==
-   Decision.allow` yourself, as the script does.
+1. **One governed call.** `RIFRuntime.execute_capability()` evaluates the
+   manifest's own `action` against policy, admits the capability from its
+   governance record, executes it, and writes evidence. The allow rule
+   therefore has to name the action that runs (`ping`), not a label such as
+   `capability.echo`. Do not call `ExecutionKernel.execute()` directly for
+   governed work: on its own it does **not** consult the policy engine, so it
+   runs an unauthorized capability with no gate at all.
 2. **Both policy outcomes are exercised, not just the happy path.**
-   `run_allowed_echo()` passes an explicit allow rule for `capability.echo`
-   (the engine fails closed, so no rule means `default.deny`) and raises if
-   that request is ever unexpectedly denied,
-   and `run_locked_posture_denial()` demonstrates the deny path explicitly
-   with `Posture.locked` — which `PolicyEngine.evaluate()` denies
-   unconditionally as its first check, before any capability is resolved.
-   Either function raising means the driver's own assumptions about the
-   policy engine's behavior broke, not just that a demo printed the wrong
-   line.
+   `run_allowed_echo()` raises if the allowed `ping` does not succeed, and
+   `run_locked_posture_denial()` sends the same request under
+   `Posture.locked`, which is denied before the capability is admitted or
+   executed. Either function raising means the driver's own assumptions about
+   the runtime broke, not just that a demo printed the wrong line.
 3. **What an unregistered capability looks like.** The third block shows
    `CapabilityNotFoundError: Unknown capability: huggingface.infer` — this is
    the exact, real error you get today for any capability that doesn't exist
    yet. Building an HF (or any other) provider adapter means writing a class
    satisfying `Capability` (`capabilities/capability.py`: a `name` property
    and an `execute(manifest) -> ExecutionResult` method) and passing an
-   instance of it into `CapabilityRegistry([...])` — see `EchoCapability`
+   instance of it, with its `CapabilityRecord`, to
+   `RIFRuntime.register_capability()` — see `EchoCapability`
    (`capabilities/echo.py`) as the minimal working example. `register()`
    raises `ValueError: Capability already registered: <name>` on a duplicate
    name (registration is explicit and one-shot, not upsert).
