@@ -17,6 +17,17 @@ This changelog records user- and contributor-relevant changes. It does not repla
   keep their order and behaviour. Decision logs written before this change
   still contain `default.allow` entries and replay unchanged.
 
+  **Before upgrading:** check `policies.json` for a rule with action `*` and
+  target `*`. Without one, add an explicit `allow` rule for every action you
+  rely on, including network requests to hosts in `allowed_hosts`. Unmatched
+  requests now count as denials, and 20 denials within 60 minutes lock the
+  runtime, which then denies explicitly allowed actions too.
+
+  **If the runtime has locked:** add the missing rules, restart it, then call
+  `POST /v1/posture/reset`. Without the restart, the next recorded decision can
+  lock it again. A restart alone, or reverting the upgrade, does not clear the
+  lock, because posture is persisted.
+
 ### Fixed
 
 - **A missing `environments.yaml` no longer refuses to start.** Raising on an
