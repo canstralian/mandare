@@ -16,6 +16,18 @@ This changelog records user- and contributor-relevant changes. It does not repla
   still raises. `vercel.json` also ships `config/` so the deployment uses the
   real profiles rather than the fallback.
 
+- **Simultaneous policy edits no longer corrupt `policies.json` or lose rules.**
+  Every save used the same temp file and read the rules without a lock, so two
+  clients saving at once could publish a garbled file (every policy check then
+  returned 500 and the server would not restart) or silently drop each other's
+  rules. Each save now holds an exclusive lock across read, change and write,
+  and uses its own temp file. A `policies.json.lock` file now appears beside
+  `policies.json` after the first save; leave it in place.
+- **U+2028, U+2029 and U+0085 in logged text no longer break the audit log.**
+  The log readers split rows on those characters as well as on newlines, so
+  `/v1/audit` returned 500 and a restart could fail. Rows now end at a newline
+  only. Logs already affected become readable again without repair.
+
 - **`GET /v1/audit` reads the decision log once instead of five times.** It is
   unauthenticated unless `RIF_REQUIRE_READ_AUTH` is set, and re-read and
   re-hashed the whole log per call. Also a correctness fix: five separate reads

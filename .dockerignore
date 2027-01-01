@@ -40,3 +40,4 @@ README.md
 # the image.
 data/*.jsonl
 data/*.tmp
+data/*.lock

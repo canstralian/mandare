@@ -8,6 +8,7 @@ from .config import get_settings
 from .governance.posture import posture_for_denials
 from .graph.memory import GovernanceGraph
 from .schemas import Decision, PolicyDecision, Posture
+from .storage.jsonl import parse_jsonl
 
 
 @dataclass
@@ -28,16 +29,10 @@ class ReplayEngine:
         self.decisions_path = Path(decisions_path)
 
     def _rows(self) -> list[dict[str, Any]]:
-        import json
-
         if not self.decisions_path.exists():
             return []
 
-        rows: list[dict[str, Any]] = []
-        for line in self.decisions_path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                rows.append(json.loads(line))
-        return rows
+        return parse_jsonl(self.decisions_path.read_text(encoding="utf-8"))
 
     def replay_graph(self, rows: list[dict[str, Any]] | None = None) -> GovernanceGraph:
         """Rebuild the governance graph, optionally from an already-loaded log.
