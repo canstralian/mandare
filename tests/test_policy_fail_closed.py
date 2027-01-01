@@ -1,5 +1,9 @@
+from fastapi.testclient import TestClient
+
+from rif_runtime import api
 from rif_runtime.configuration.policies import PolicyRule
 from rif_runtime.policy import PolicyEngine
+from rif_runtime.runtime import RIFRuntime
 from rif_runtime.schemas import EnvironmentProfile, PolicyRequest, Posture
 
 
@@ -78,3 +82,34 @@ def test_unconfigured_destructive_action_is_denied_without_rules():
 
     assert decision.decision == "deny"
     assert decision.matched_rule == "default.deny"
+
+
+def test_deleting_the_catch_all_through_the_api_fails_closed(tmp_path, monkeypatch):
+    """Issue #40's path: one DELETE used to turn deny-by-default into allow-all."""
+    monkeypatch.setenv("RIF_CONTROL_PLANE_API_KEYS", "test-key")
+    monkeypatch.setattr(api, "runtime", RIFRuntime(data_dir=tmp_path))
+    client = TestClient(api.app)
+    headers = {"X-API-Key": "test-key"}
+
+    def evaluate(action: str, target: str) -> dict[str, str]:
+        response = client.post(
+            "/v1/policy/evaluate",
+            json={"actor": "agent:test", "action": action, "target": target},
+            headers=headers,
+        )
+        assert response.status_code == 200
+        return response.json()
+
+    before = evaluate("shell.exec", "rm -rf /")
+    assert before["matched_rule"] == "policy.deny_unknown_by_default"
+
+    deleted = client.delete("/v1/policies/deny_unknown_by_default", headers=headers)
+    assert deleted.status_code == 200
+
+    after = evaluate("shell.exec", "rm -rf /")
+    assert after["decision"] == "deny"
+    assert after["matched_rule"] == "default.deny"
+
+    listed = evaluate("http.request", "https://api.anthropic.com/v1/messages")
+    assert listed["decision"] == "allow"
+    assert listed["matched_rule"] == "policy.allow_known_model_hosts"
