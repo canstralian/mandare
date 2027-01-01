@@ -69,8 +69,9 @@ are destructive. A `gh` subcommand is a read only if it is one of a fixed set (`
 `status`, `checks`, `diff`, `search`, ...); any other `gh` subcommand needs approval, and `delete`
 is destructive. `rm` with recursive and force flags in any spelling and `find -delete` are
 destructive. `curl` (body flags and non-GET methods, also inside clusters such as `-sSX POST`),
-`wget`, `rsync` to any `host:path`, `gh api` (option values are consumed first), package publishing
-and `docker push` are read from their tokens. For `kubectl` and `terraform` a delete/destroy or
+`wget`, `rsync` to any `host:path`, every `ssh`, `gh api` (option values are consumed first), package publishing
+and `docker push` or a publishing `docker buildx` build are read from their tokens. Redirections are not
+read as part of the command. For `kubectl` and `terraform` a delete/destroy or
 write word anywhere decides, global options such as `--context` or `-chdir` do not hide it, and only
 listed read subcommands (`get`, `logs`, `plan`, ...) pass. A mention such as `echo git push` is over-classified
 and costs a prompt. Indirection the text does not show (scripts, aliases, shell functions,

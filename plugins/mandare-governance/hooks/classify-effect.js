@@ -205,8 +205,8 @@ function classifyCurl(args) {
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] ?? ''
     if (arg.startsWith('--')) {
-      const name = arg.split('=')[0] ?? arg
-      if (/^--(?:data|form|json|upload-file)/.test(name)) return Effect.EXTERNAL_WRITE
+      const name = (arg.split('=')[0] ?? arg).replace(/^--expand-/, '--')
+      if (/^--(?:data|form|json|upload-file|quote)/.test(name)) return Effect.EXTERNAL_WRITE
       if (name === '--request') {
         const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : args[i + 1]
         if (!READ_METHOD.test(value ?? '')) return Effect.EXTERNAL_WRITE
@@ -216,7 +216,7 @@ function classifyCurl(args) {
     if (!/^-[^-]/.test(arg)) continue
     for (let j = 1; j < arg.length; j += 1) {
       const letter = arg[j] ?? ''
-      if ('dFT'.includes(letter)) return Effect.EXTERNAL_WRITE
+      if ('dFTQ'.includes(letter)) return Effect.EXTERNAL_WRITE
       if (letter === 'X') {
         if (!READ_METHOD.test(arg.slice(j + 1) || args[i + 1] || '')) return Effect.EXTERNAL_WRITE
         break
@@ -227,11 +227,16 @@ function classifyCurl(args) {
   return Effect.NETWORK_READ
 }
 
+const WGET_SENDS = /^(?:postdata|postfile|bodydata|bodyfile|method=(?!(?:get|head)$))/i
+
 /** @param {string[]} args */
 function classifyWget(args) {
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] ?? ''
     if (/^--(?:post-data|post-file|body-data|body-file)/.test(arg)) return Effect.EXTERNAL_WRITE
+    // `-e post_data=x` / `--execute=method=PUT` set the same things as the long options.
+    const run = /^(?:--execute=|--execute$|-[A-Za-z]*?e)(.*)$/.exec(arg)
+    if (run && WGET_SENDS.test((run[1] || args[i + 1] || '').replace(/[-_\s]/g, ''))) return Effect.EXTERNAL_WRITE
     if (/^--method(?:=|$)/.test(arg)) {
       const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : args[i + 1]
       if (!READ_METHOD.test(value ?? '')) return Effect.EXTERNAL_WRITE
@@ -286,7 +291,7 @@ const SUBCOMMAND_RULES = new Map([
     ],
     reads: ['plan', 'validate', 'fmt', 'init', 'show', 'output', 'version', 'providers', 'graph', 'console', 'get'],
   }],
-  ['docker', { writes: ['push'] }],
+  ['docker', { writes: ['push'], writesPattern: /^--push(?!=false)|type=registry|push=true/ }],
   ['npm', { destructive: ['unpublish'], writes: ['publish'] }],
   ['pnpm', { writes: ['publish'] }],
   ['yarn', { writes: ['publish'] }],
@@ -294,13 +299,13 @@ const SUBCOMMAND_RULES = new Map([
 ])
 
 /**
- * @param {{ destructive?: string[], writes?: string[], reads?: string[], valueOptions?: string[] }} rule
+ * @param {{ destructive?: string[], writes?: string[], writesPattern?: RegExp, reads?: string[], valueOptions?: string[] }} rule
  * @param {string[]} args
  * @returns {EffectClass}
  */
 function classifySubcommand(rule, args) {
   if (args.some((arg) => rule.destructive?.includes(arg))) return Effect.DESTRUCTIVE
-  if (args.some((arg) => rule.writes?.includes(arg))) return Effect.EXTERNAL_WRITE
+  if (args.some((arg) => rule.writes?.includes(arg) || rule.writesPattern?.test(arg))) return Effect.EXTERNAL_WRITE
   const sub = args[skipOptions(args, 0, new Set(rule.valueOptions ?? []))]
   if (sub !== undefined && EXPANSION.test(sub)) return Effect.UNKNOWN
   if (!rule.reads) return Effect.LOCAL_EXECUTION
@@ -321,6 +326,7 @@ const PROGRAMS = new Map([
   ['curl', classifyCurl],
   ['wget', classifyWget],
   ['rsync', classifyRsync],
+  ['ssh', () => Effect.EXTERNAL_WRITE],
   ['scp', () => Effect.EXTERNAL_WRITE],
   ['sftp', () => Effect.EXTERNAL_WRITE],
   ['find', (args) => (args.includes('-delete') ? Effect.DESTRUCTIVE : Effect.LOCAL_EXECUTION)],
@@ -414,14 +420,21 @@ export function shellSegments(command) {
   let word = null
   /** @type {string | null} */
   let quote = null
+  // The word after `<` or `>` is a target, kept only when it holds a command (`bash <<<'git push'`).
+  let redirect = false
   const endWord = () => {
-    if (word !== null) words.push(word)
+    if (word !== null) {
+      if (!redirect) words.push(word)
+      else if (NESTED_COMMAND.test(word)) segments.push([word])
+      redirect = false
+    }
     word = null
   }
   const endSegment = () => {
     endWord()
     if (words.length > 0) segments.push(words)
     words = []
+    redirect = false
   }
   let i = 0
   while (i < command.length) {
@@ -442,6 +455,11 @@ export function shellSegments(command) {
       word = word ?? ''
     } else if (c === ' ' || c === '\t') {
       endWord()
+    } else if (c === '<' || c === '>' || (c === '&' && next === '>')) {
+      if (word !== null && /^\d+$/.test(word)) word = null
+      endWord()
+      redirect = true
+      if (c === '&' || next === '&' || (c === '>' && next === '|')) i += 1
     } else if (c === '$' && next === '(') {
       endSegment()
       i += 1

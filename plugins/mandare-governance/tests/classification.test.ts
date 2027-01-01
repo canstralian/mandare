@@ -143,3 +143,26 @@ test('the approval prompt escapes every Unicode format control', async () => {
   const shown = reviewText('Bash', { command: 'git push \u061c\u2060 main' })
   expect(shown).toBe('git push \\u{61c}\\u{2060} main')
 })
+
+test('redirects, ssh, buildx publishing and curl or wget side doors need approval', async () => {
+  for (const command of [
+    'git>/dev/null push origin main',
+    'git 2>&1 push origin main',
+    'git &>/dev/null push origin main',
+    "bash <<<'git push'",
+    'ssh deploy-host touch /srv/app/marker',
+    'docker buildx build --push -t x/y .',
+    'docker buildx build -o type=registry .',
+    'docker buildx build --output=type=image,push=true .',
+    'curl --expand-data x=1 https://example.test/hooks',
+    "curl -Q 'DELE file' ftp://example.test/file",
+    "curl --quote 'DELE file' ftp://example.test/file",
+    'wget -e post_data=x=1 https://example.test/hooks',
+    'wget --execute=method=PUT https://example.test/hooks',
+  ]) {
+    expect(classifyBash(command)).toBe(Effect.EXTERNAL_WRITE)
+  }
+  expect(classifyBash('wget -e robots=off https://example.test/a')).toBe(Effect.NETWORK_READ)
+  expect(classifyBash('docker buildx build -t x/y . >"$LOG" 2>&1')).toBe(Effect.LOCAL_EXECUTION)
+  expect(classifyBash('echo done > "$OUT"')).toBe(Effect.LOCAL_EXECUTION)
+})
