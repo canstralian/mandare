@@ -110,3 +110,11 @@ test('gh api reads a method or field flag inside a short-option cluster', async 
   expect(classifyBash('gh api -iXGET repos/o/r')).toBe(Effect.NETWORK_READ)
   expect(classifyBash('gh api -i repos/o/r')).toBe(Effect.NETWORK_READ)
 })
+
+test('env split-string glued to its option is still classified', async () => {
+  expect(classifyBash("env -S'git push'")).toBe(Effect.EXTERNAL_WRITE)
+  expect(classifyBash("env --split-string='git push'")).toBe(Effect.EXTERNAL_WRITE)
+  expect(classifyBash("sudo env --split-string='git push --force'")).toBe(Effect.DESTRUCTIVE)
+  expect(classifyBash('env --split-string="rm -rf /srv"')).toBe(Effect.DESTRUCTIVE)
+  expect(classifyBash("env -S'ls -la'")).toBe(Effect.LOCAL_EXECUTION)
+})

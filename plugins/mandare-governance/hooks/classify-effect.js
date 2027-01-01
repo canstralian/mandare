@@ -359,6 +359,17 @@ function classifyCommandTokens(tokens, depth) {
     if (handler) effect = stronger(effect, handler(args))
     else if (rule) effect = stronger(effect, classifySubcommand(rule, args))
     if (NESTED_COMMAND.test(token)) effect = stronger(effect, classifyShell(token, depth + 1))
+    // `env -S'git push'` and `--split-string='git push'` glue the command to the option.
+    if (program !== 'env') return
+    args.forEach((arg, j) => {
+      const option = /^(?:--split-string=|-[A-Za-z]*S)(?=.)/.exec(arg)
+      if (!option) return
+      const words = shellSegments(arg.slice(option[0].length))
+      const inner = words === null
+        ? Effect.UNKNOWN
+        : classifyCommandTokens([...words.flat(), ...args.slice(j + 1)], depth + 1)
+      effect = stronger(effect, inner)
+    })
   })
   return effect
 }
