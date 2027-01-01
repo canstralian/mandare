@@ -291,7 +291,7 @@ const SUBCOMMAND_RULES = new Map([
     ],
     reads: ['plan', 'validate', 'fmt', 'init', 'show', 'output', 'version', 'providers', 'graph', 'console', 'get'],
   }],
-  ['docker', { writes: ['push'], writesPattern: /^--push(?!=false)|type=registry|push=true/ }],
+  ['docker', { writes: ['push'], writesPattern: /(?:^--push(?!=false))|type=registry|push=true/ }],
   ['npm', { destructive: ['unpublish'], writes: ['publish'] }],
   ['pnpm', { writes: ['publish'] }],
   ['yarn', { writes: ['publish'] }],
@@ -492,10 +492,12 @@ function collapseSubstitutions(command) {
   let previous
   do {
     previous = outer
-    outer = outer.replace(/\$\([^()`]*\)|`[^`]*`/g, '$$_')
+    outer = outer.replace(/[$<>]\([^()`]*\)|`[^`]*`/g, '$$_')
   } while (outer !== previous)
   return outer
 }
+
+const QUOTED_OR_ESCAPED = /\\.|'[^']*'|"(?:\\.|[^"\\])*"/g
 
 /**
  * @param {string} command
@@ -504,7 +506,8 @@ function collapseSubstitutions(command) {
  */
 function classifyShell(command, depth) {
   const outer = collapseSubstitutions(command)
-  const effect = classifySegments(command, depth)
+  // A process substitution that could not be collapsed would split the command around it.
+  const effect = stronger(classifySegments(command, depth), /[<>]\(/.test(outer.replace(QUOTED_OR_ESCAPED, '')) ? Effect.UNKNOWN : Effect.LOCAL_EXECUTION)
   // A quoted single word (`"$(date)"`) is an argument, not a command to read again.
   if (outer === command || (depth > 0 && !/\s/.test(outer.trim()))) return effect
   return stronger(effect, classifySegments(outer, depth))

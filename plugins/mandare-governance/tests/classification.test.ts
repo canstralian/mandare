@@ -166,3 +166,11 @@ test('redirects, ssh, buildx publishing and curl or wget side doors need approva
   expect(classifyBash('docker buildx build -t x/y . >"$LOG" 2>&1')).toBe(Effect.LOCAL_EXECUTION)
   expect(classifyBash('echo done > "$OUT"')).toBe(Effect.LOCAL_EXECUTION)
 })
+
+test('a process substitution cannot split a command around it', async () => {
+  expect(classifyBash('git > >(cat) push origin main')).toBe(Effect.EXTERNAL_WRITE)
+  expect(classifyBash('git < <(printf "") push origin main')).toBe(Effect.EXTERNAL_WRITE)
+  expect(classifyBash("git > >(cat '(') push origin main")).toBe(Effect.UNKNOWN)
+  expect(classifyBash('diff <(git log) <(git diff)')).toBe(Effect.LOCAL_EXECUTION)
+  expect(classifyBash('node -e "[1].map(x=>(f(x)))"')).toBe(Effect.LOCAL_EXECUTION)
+})
