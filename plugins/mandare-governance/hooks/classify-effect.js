@@ -192,7 +192,7 @@ function classifyGhApi(args) {
 
 const READ_METHOD = /^(?:GET|HEAD)$/i
 // curl short options whose value follows; letters after one of these are its value.
-const CURL_VALUE_SHORT = new Set('oOHAubceKxwrmEYyzQCPDU')
+const CURL_VALUE_SHORT = new Set('oHAubceKxwrmEYyzQCPDU')
 
 /**
  * curl writes when it sends a body (-d/-F/-T, --data*, --form*, --json,
@@ -265,7 +265,7 @@ const SUBCOMMAND_RULES = new Map([
     writes: [
       'apply', 'create', 'patch', 'replace', 'scale', 'autoscale', 'edit', 'set', 'label', 'annotate',
       'rollout', 'exec', 'cp', 'run', 'expose', 'cordon', 'uncordon', 'taint', 'attach',
-      'port-forward', 'proxy', 'debug',
+      'port-forward', 'proxy', 'debug', 'reconcile',
     ],
     reads: [
       'get', 'describe', 'logs', 'top', 'explain', 'version', 'api-resources', 'api-versions',
@@ -280,7 +280,10 @@ const SUBCOMMAND_RULES = new Map([
   }],
   ['terraform', {
     destructive: ['destroy', '-destroy'],
-    writes: ['apply', 'import', 'taint', 'untaint', 'force-unlock'],
+    writes: [
+      'apply', 'import', 'taint', 'untaint', 'force-unlock',
+      '-force-copy', '--force-copy', '-migrate-state', '--migrate-state',
+    ],
     reads: ['plan', 'validate', 'fmt', 'init', 'show', 'output', 'version', 'providers', 'graph', 'console', 'get'],
   }],
   ['docker', { writes: ['push'] }],
@@ -328,13 +331,42 @@ const NESTED_COMMAND = /[\s;&|`]|\$\(/
 const MAX_NESTING = 8
 
 // A parameter expansion (`$G`, `${CMD}`, `$1`); its value is not known until the shell runs.
-const EXPANSION = /\$[A-Za-z_{0-9@*#?!$-]/
+const EXPANSION = /\$[A-Za-z_{(0-9@*#?!$-]|`/
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 // Words after which the next word is run as a command.
 const RUNS_NEXT = new Set([
   'sudo', 'doas', 'env', 'exec', 'command', 'builtin', 'xargs', 'nohup', 'time', 'nice', 'timeout',
   'eval', '-c',
 ])
+
+// `-S'git push'`, `-iS'git push'`, `--split-string='git push'`: the command is glued to the option.
+const GLUED_SPLIT = /^(?:--split-string=|-[A-Za-z]*S)(?=.)/
+
+/**
+ * `env -S'git push'` glues the command to the option. The split words are put in
+ * place once, so the work stays linear; anything still glued is unknown.
+ *
+ * @param {string[]} tokens
+ * @param {number} depth
+ * @returns {EffectClass}
+ */
+function classifySplitStrings(tokens, depth) {
+  const env = tokens.findIndex((token) => token.split('/').at(-1) === 'env')
+  if (env < 0 || !tokens.slice(env + 1).some((token) => GLUED_SPLIT.test(token))) return Effect.LOCAL_EXECUTION
+  /** @type {string[]} */
+  const expanded = []
+  for (const [i, token] of tokens.entries()) {
+    const option = i > env ? GLUED_SPLIT.exec(token) : null
+    if (!option) {
+      expanded.push(token)
+      continue
+    }
+    const words = shellSegments(token.slice(option[0].length))?.flat()
+    if (!words || words.some((word) => GLUED_SPLIT.test(word))) return Effect.UNKNOWN
+    expanded.push(...words)
+  }
+  return classifyCommandTokens(expanded, depth)
+}
 
 /**
  * Looks at every position in a command segment, not only the first word, so
@@ -359,19 +391,8 @@ function classifyCommandTokens(tokens, depth) {
     if (handler) effect = stronger(effect, handler(args))
     else if (rule) effect = stronger(effect, classifySubcommand(rule, args))
     if (NESTED_COMMAND.test(token)) effect = stronger(effect, classifyShell(token, depth + 1))
-    // `env -S'git push'` and `--split-string='git push'` glue the command to the option.
-    if (program !== 'env') return
-    args.forEach((arg, j) => {
-      const option = /^(?:--split-string=|-[A-Za-z]*S)(?=.)/.exec(arg)
-      if (!option) return
-      const words = shellSegments(arg.slice(option[0].length))
-      const inner = words === null
-        ? Effect.UNKNOWN
-        : classifyCommandTokens([...words.flat(), ...args.slice(j + 1)], depth + 1)
-      effect = stronger(effect, inner)
-    })
   })
-  return effect
+  return stronger(effect, classifySplitStrings(tokens, depth))
 }
 
 /**
@@ -443,11 +464,40 @@ export function shellSegments(command) {
 }
 
 /**
+ * `git $(printf push)` runs a subcommand the text does not name. Each `$(...)` and
+ * backtick pair becomes `$_`, so the outer command keeps its shape.
+ *
+ * @param {string} command
+ */
+function collapseSubstitutions(command) {
+  let outer = command
+  let previous
+  do {
+    previous = outer
+    outer = outer.replace(/\$\([^()`]*\)|`[^`]*`/g, '$$_')
+  } while (outer !== previous)
+  return outer
+}
+
+/**
  * @param {string} command
  * @param {number} depth
  * @returns {EffectClass}
  */
 function classifyShell(command, depth) {
+  const outer = collapseSubstitutions(command)
+  const effect = classifySegments(command, depth)
+  // A quoted single word (`"$(date)"`) is an argument, not a command to read again.
+  if (outer === command || (depth > 0 && !/\s/.test(outer.trim()))) return effect
+  return stronger(effect, classifySegments(outer, depth))
+}
+
+/**
+ * @param {string} command
+ * @param {number} depth
+ * @returns {EffectClass}
+ */
+function classifySegments(command, depth) {
   const segments = depth > MAX_NESTING ? null : shellSegments(command)
   if (segments === null) return Effect.UNKNOWN
   return segments.map((tokens) => classifyCommandTokens(tokens, depth)).reduce((a, b) => stronger(a, b), Effect.LOCAL_EXECUTION)
@@ -550,7 +600,7 @@ export const MAX_REVIEW_CHARS = 4000
 
 // C0/C1 controls (except tab and newline), zero-width and bidirectional
 // formatting characters can make a terminal draw something other than what runs.
-const UNSAFE_DISPLAY = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g
+const UNSAFE_DISPLAY = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]|\p{Cf}/gu
 
 /**
  * The whole invocation as a human must see it to approve it: a Bash command

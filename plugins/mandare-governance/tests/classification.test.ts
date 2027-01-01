@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { Effect, classifyBash, classifyMcp, classifyToolCall } from '../hooks/classify-effect.js'
+import { Effect, classifyBash, classifyMcp, classifyToolCall, reviewText } from '../hooks/classify-effect.js'
 
 test('classifies known read and local tools without widening authority', async () => {
   expect(classifyToolCall('Read', { file_path: 'README.md' })).toBe(Effect.READ)
@@ -117,4 +117,29 @@ test('env split-string glued to its option is still classified', async () => {
   expect(classifyBash("sudo env --split-string='git push --force'")).toBe(Effect.DESTRUCTIVE)
   expect(classifyBash('env --split-string="rm -rf /srv"')).toBe(Effect.DESTRUCTIVE)
   expect(classifyBash("env -S'ls -la'")).toBe(Effect.LOCAL_EXECUTION)
+})
+
+test('curl -O, kubectl auth reconcile and terraform state migration are writes', async () => {
+  expect(classifyBash('curl -OXPOST https://example.test/hooks')).toBe(Effect.EXTERNAL_WRITE)
+  expect(classifyBash('curl -O https://example.test/file')).toBe(Effect.NETWORK_READ)
+  expect(classifyBash('kubectl auth reconcile -f rbac.yaml')).toBe(Effect.EXTERNAL_WRITE)
+  expect(classifyBash('terraform init -force-copy')).toBe(Effect.EXTERNAL_WRITE)
+  expect(classifyBash('terraform init -migrate-state')).toBe(Effect.EXTERNAL_WRITE)
+})
+
+test('a subcommand built by command substitution is unknown', async () => {
+  expect(classifyBash('git $(printf push) origin main')).toBe(Effect.UNKNOWN)
+  expect(classifyBash('git `printf push` origin main')).toBe(Effect.UNKNOWN)
+  expect(classifyBash('git "$(printf push)" origin main')).toBe(Effect.UNKNOWN)
+  expect(classifyBash('echo "$(date)"')).toBe(Effect.LOCAL_EXECUTION)
+})
+
+test('many glued split-string options stay cheap to classify', async () => {
+  expect(classifyBash('env ' + '-Senv '.repeat(200) + 'ls')).toBe(Effect.LOCAL_EXECUTION)
+  expect(classifyBash('env -S"-S\'git push\'"')).toBe(Effect.UNKNOWN)
+})
+
+test('the approval prompt escapes every Unicode format control', async () => {
+  const shown = reviewText('Bash', { command: 'git push \u061c\u2060 main' })
+  expect(shown).toBe('git push \\u{61c}\\u{2060} main')
 })
