@@ -123,3 +123,43 @@ def test_live_and_restarted_runtimes_agree_after_reset(tmp_path: Path) -> None:
     assert RIFRuntime(data_dir=tmp_path).posture == runtime.posture == Posture.normal
     rows = (tmp_path / "posture_history.jsonl").read_text().splitlines()
     assert json.loads(rows[-1])["new_posture"] == "normal"
+
+
+def _break_posture_history(
+    runtime: RIFRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(record: dict[str, object]) -> None:
+        raise OSError("posture history is not writable")
+
+    monkeypatch.setattr(runtime.posture_store, "append", fail)
+
+
+def test_failed_reset_write_leaves_the_runtime_locked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relaxation that cannot be recorded must not take effect."""
+    runtime = _locked_by_denials(tmp_path)
+
+    with monkeypatch.context() as broken:
+        _break_posture_history(runtime, broken)
+        with pytest.raises(OSError, match="not writable"):
+            runtime.set_posture(Posture.normal)
+
+        assert runtime.posture == Posture.locked
+        assert _create_run(runtime).matched_rule == "posture.locked"
+
+    runtime.set_posture(Posture.normal)
+    assert _create_run(runtime).decision == Decision.allow
+
+
+def test_failed_write_does_not_block_tightening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An operator lock must hold even when it cannot be recorded."""
+    runtime = RIFRuntime(data_dir=tmp_path)
+    _break_posture_history(runtime, monkeypatch)
+
+    with pytest.raises(OSError, match="not writable"):
+        runtime.set_posture(Posture.locked)
+
+    assert runtime.posture == Posture.locked

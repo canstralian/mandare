@@ -13,6 +13,8 @@ This changelog records user- and contributor-relevant changes. It does not repla
   `/v1/posture/reset` or `/v1/posture/{posture}` now starts a new escalation
   count. Thresholds are unchanged, every kind of denial still counts, and
   telemetry, drift and the decision log keep the earlier denials.
+  A relaxation is written to `posture_history.jsonl` before it takes effect, so
+  a reset that cannot be recorded leaves the runtime locked.
 
 - **A missing `environments.yaml` no longer refuses to start.** Raising on an
   unknown environment name is right when the file exists and omits it; it was
