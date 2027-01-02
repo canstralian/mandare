@@ -105,6 +105,10 @@ For operational upgrades:
 5. observe the deployment before increasing exposure;
 6. retain a tested rollback path to the previous version.
 
+Rolling back to `0.3.0rc1` or earlier requires restoring the pre-upgrade data
+backup. Running an older version against newer data breaks decision-log
+verification. See [Rollback](release-engineering-guide.md#rollback).
+
 The repository does not currently provide a built-in database migration framework or blue/green deployment controller.
 
 ## High availability and scaling

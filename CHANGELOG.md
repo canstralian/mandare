@@ -2,7 +2,7 @@
 
 This changelog records user- and contributor-relevant changes. It does not replace the detailed release notes under `docs/releases/`.
 
-## Unreleased
+## 0.3.0rc2 (unreleased)
 
 ### Security
 
@@ -221,6 +221,40 @@ This changelog records user- and contributor-relevant changes. It does not repla
   running process, but the floor is re-applied on restart. Defaults are
   unchanged (`normal` is a no-op floor). `config.PostureLevel` is now
   `schemas.Posture` rather than a second identical enum.
+
+- **Existing `policies.json` files gain the required `allow_run_create` rule**
+  (#144). Defaults are only seeded when the file is absent, so an older file had
+  the catch-all deny but not the rule `POST /v1/runs` needs. Opening it now
+  inserts that rule ahead of any catch-all and rewrites the file. Optional seed
+  rules an operator deleted are not restored.
+- **A blank `RIF_ENVIRONMENT` or `RIF_SERVER_HOST` is treated as unset** (#144),
+  rather than as an environment or host named `""`.
+
+### Added
+
+- **Governed capability execution (Python API only).**
+  `RIFRuntime.register_capability()` and `execute_capability()` run a registered
+  capability only after the policy allows the request and the capability is
+  admitted. Admission requires verified integrity, a passing evaluation and an
+  eligible lifecycle status. No HTTP route or CLI command exposes this.
+- **`GET /v1/drift/recommend`** (#139) reports a drift vector and the posture it
+  suggests. It is advisory and never changes posture.
+- **Provider-agnostic resource contracts** in `rif_runtime.resources`. Nothing in
+  the API, CLI or runtime uses them yet.
+
+### Dependencies
+
+- Updated the locked `certifi` to 2026.10.23 in both locks, and `filelock` to
+  4.6.1, `msgpack` to 1.2.3 and `urllib3` to 2.8.0 in the development lock, to
+  clear published advisories (#188, #193).
+- The package now declares `requires-python = ">=3.12"`.
+
+### Upgrade and rollback
+
+- **Rolling back in place breaks the decision chain.** Releases up to
+  `0.3.0rc1` append unchained rows, so after returning to this version
+  `GET /v1/audit` reports `verified: false`. Restore the pre-upgrade backup
+  instead. See [`release-engineering-guide.md`](release-engineering-guide.md#rollback).
 
 ### CI
 

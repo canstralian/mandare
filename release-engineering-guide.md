@@ -48,11 +48,40 @@ Before tagging:
 - [ ] Release notes distinguish implemented controls from planned work
 ```
 
+To publish, push the tag and let the workflow create the GitHub Release. Do not
+create the release in the GitHub UI first. The `v0.1.1` and `v0.3.0rc1` runs
+failed with `target_commitish cannot be changed when release is immutable`, and
+those releases have no build artefacts attached. Whether the current release
+action can attach files while immutable releases are enabled is `[UNVERIFIED]`.
+
 After tagging, verify the exact GitHub Actions run and the resulting release assets. Do not infer a successful release from the existence of the workflow file alone.
 
 ## Rollback
 
 For an application deployment, retain the previous known-good version and persistent-state backup before upgrading. Test the rollback path in the deployment environment rather than assuming package rollback also reverses state migrations.
+
+### Crossing the hash-chain boundary
+
+Versions after `0.3.0rc1` hash-chain `decisions.jsonl`. `0.3.0rc1` and earlier do
+not, and will append unchained rows to a chained log. When a newer version next
+reads that log, `GET /v1/audit` reports `verified: false` with a `broken_at`
+index. That result is indistinguishable from tampering.
+
+To roll back across this boundary:
+
+1. stop the runtime;
+2. archive the current data directory, which holds decisions made since the
+   upgrade;
+3. restore the data directory backed up before the upgrade;
+4. start the older version. `0.3.0rc1` and earlier ignore `RIF_DATA_DIR` and use
+   `data/` under the working directory.
+
+Decisions made after the upgrade remain only in the archive. `0.3.0rc1` and
+earlier also allow actions that no rule matches, so restrict access to the
+runtime while it is rolled back.
+
+If an older version has already written to a chained log, archive that log as it
+is and continue from a backup. Do not edit rows to make verification pass.
 
 RIF currently has local JSON/JSONL persistence and does not ship a general database migration framework. Any future schema migration must therefore define compatibility and recovery explicitly.
 
