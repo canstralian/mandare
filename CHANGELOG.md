@@ -4,6 +4,30 @@ This changelog records user- and contributor-relevant changes. It does not repla
 
 ## Unreleased
 
+### Security
+
+- **The policy engine now fails closed when no rule applies (#40, RIF-5).**
+  With no catch-all rule configured, `PolicyEngine.evaluate()` fell through to
+  an implicit `allow` (`matched_rule: default.allow`). The shipped
+  `data/policies.json` masked this with a catch-all deny, but an empty rule
+  set, or `DELETE /v1/policies/deny_unknown_by_default`, turned
+  the runtime fail-open. The built-in fallback is now a deny with
+  `matched_rule: default.deny` and reason `no applicable policy rule`.
+  Explicit rules, environment constraints, catch-all rules and locked posture
+  keep their order and behaviour. Decision logs written before this change
+  still contain `default.allow` entries and replay unchanged.
+
+  **Before upgrading:** check `policies.json` for a rule with action `*` and
+  target `*`. Without one, add an explicit `allow` rule for every action you
+  rely on, including network requests to hosts in `allowed_hosts`. Unmatched
+  requests now count as denials, and 20 denials within 60 minutes lock the
+  runtime, which then denies explicitly allowed actions too.
+
+  **If the runtime has locked:** add the missing rules, restart it, then call
+  `POST /v1/posture/reset`. Without the restart, the next recorded decision can
+  lock it again. A restart alone, or reverting the upgrade, does not clear the
+  lock, because posture is persisted.
+
 ### Fixed
 
 - **Allowed traffic can no longer keep the runtime from auto-locking.** The

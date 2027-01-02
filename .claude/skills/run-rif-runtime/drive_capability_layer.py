@@ -15,6 +15,7 @@ import sys
 
 from rif_runtime.capabilities.echo import EchoCapability
 from rif_runtime.capabilities.registry import CapabilityRegistry
+from rif_runtime.configuration.policies import PolicyRule
 from rif_runtime.execution.exceptions import CapabilityNotFoundError
 from rif_runtime.execution.kernel import ExecutionKernel
 from rif_runtime.execution.manifest import ExecutionManifest
@@ -23,8 +24,9 @@ from rif_runtime.schemas import Decision, EnvironmentProfile, PolicyRequest, Pos
 
 
 def run_allowed_echo() -> None:
-    """Demonstrates the allow path. Posture.normal + an unrestricted profile
-    is expected to allow unconditionally, so an unexpected denial here means
+    """Demonstrates the allow path. The policy engine fails closed, so the
+    allow comes from an explicit rule naming this action; without it the
+    request is denied with ``default.deny``. An unexpected denial here means
     the policy/environment setup changed — raise rather than silently
     reporting success with nothing executed."""
     registry = CapabilityRegistry([EchoCapability()])
@@ -32,8 +34,16 @@ def run_allowed_echo() -> None:
     policy = PolicyEngine()
     profile = EnvironmentProfile(networking_type="unrestricted")
 
+    allow_echo = PolicyRule(
+        id="allow_demo_echo",
+        effect="allow",
+        action="capability.echo",
+        target="echo",
+        reason="demo: echo capability explicitly allowed",
+    )
+
     req = PolicyRequest(actor="agent:demo", action="capability.echo", target="echo")
-    decision = policy.evaluate(req, "demo", profile, Posture.normal)
+    decision = policy.evaluate(req, "demo", profile, Posture.normal, [allow_echo])
     print(f"policy decision: {decision.decision} ({decision.reason})")
 
     if decision.decision != Decision.allow:
