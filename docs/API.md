@@ -86,7 +86,9 @@ floor. To make a reset survive restart, lower the configured posture as well.
    are the configured fallback for everything not already decided. They run
    last on purpose: a catch-all `allow` evaluated earlier would silently
    disable the host allowlist in step 3.
-5. **`default.allow`** — the built-in fallback when no catch-all is configured.
+5. **`default.deny`** — the built-in fallback when no catch-all is configured.
+   An action that no rule or constraint decides is denied, so removing every
+   rule (including the catch-all) fails closed rather than open.
 
 The shipped `data/policies.json` configures a catch-all deny
 (`deny_unknown_by_default`), so an unconfigured action is denied rather than
