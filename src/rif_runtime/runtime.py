@@ -11,7 +11,11 @@ from .execution.kernel import ExecutionKernel
 from .execution.manifest import ExecutionManifest
 from .execution.result import ExecutionResult, ExecutionStatus
 from .governance.drift import DriftVector
-from .governance.posture import at_least_posture, escalate_posture
+from .governance.posture import (
+    at_least_posture,
+    escalate_posture,
+    posture_severity,
+)
 from .governance.reflexive import ReflexiveLoop
 from .graph.memory import GovernanceGraph
 from .mcp.metasploit import (
@@ -127,14 +131,27 @@ class RIFRuntime:
         return self.config.environments[self.environment_name]
 
     def set_posture(self, posture: Posture) -> Posture:
-        """Set the posture explicitly, persisting the transition."""
+        """Set the posture explicitly, persisting the transition.
+
+        Relaxing posture also acknowledges the denials behind it; otherwise the
+        next decision, even an allow, would re-apply the old posture.
+
+        Both directions fail closed if the transition cannot be written: a
+        relaxation is recorded before it takes effect, a tightening takes
+        effect before it is recorded.
+        """
         with self._lock:
             old_posture = self.posture
-            self.posture = posture
-            if old_posture != posture:
-                self.posture_store.append(
-                    {"old_posture": str(old_posture), "new_posture": str(posture)}
-                )
+            if old_posture == posture:
+                return self.posture
+            transition = {"old_posture": str(old_posture), "new_posture": str(posture)}
+            if posture_severity(posture) < posture_severity(old_posture):
+                self.posture_store.append(transition)
+                self.posture = posture
+                self.reflexive.acknowledge_denials()
+            else:
+                self.posture = posture
+                self.posture_store.append(transition)
             return self.posture
 
     def set_environment(self, name: str) -> None:

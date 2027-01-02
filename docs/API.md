@@ -69,6 +69,17 @@ One asymmetry follows from this and is deliberate: `POST /v1/posture/reset`
 relaxes the *running* process, but the next restart re-applies the configured
 floor. To make a reset survive restart, lower the configured posture as well.
 
+Lowering posture, by reset or by `POST /v1/posture/{posture}`, also restarts the
+reflexive denial count: only denials recorded afterwards can escalate again, at
+the same thresholds. `recent_denials_60m` in `/v1/telemetry/summary` still
+includes denials from before the reset, so it can be higher than the count
+driving escalation. Setting an equal or higher posture leaves the count as it
+is.
+
+Both counts are held in memory and cover at most the latest 1,000 decisions, so
+they start empty after a restart and can miss denials from the last hour on a
+busy runtime. `decisions.jsonl` keeps recorded decisions beyond that limit.
+
 ## Policy evaluation order
 
 `PolicyEngine.evaluate()` decides in this order, stopping at the first match:
