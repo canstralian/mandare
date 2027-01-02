@@ -76,9 +76,9 @@ includes denials from before the reset, so it can be higher than the count
 driving escalation. Setting an equal or higher posture leaves the count as it
 is.
 
-Both counts are held in memory and cover at most the latest 1,000 decisions, so
-they start empty after a restart and can miss denials from the last hour on a
-busy runtime. `decisions.jsonl` keeps recorded decisions beyond that limit.
+Both counts are held in memory, so they start empty after a restart, and each
+keeps at most the latest 1,000 denials. Allowed decisions do not displace
+denials. `decisions.jsonl` keeps recorded decisions beyond that limit.
 
 ## Policy evaluation order
 

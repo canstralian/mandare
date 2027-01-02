@@ -30,6 +30,13 @@ This changelog records user- and contributor-relevant changes. It does not repla
 
 ### Fixed
 
+- **Allowed traffic can no longer keep the runtime from auto-locking.** The
+  60-minute denial count was taken from the latest 1,000 decisions of any kind,
+  so enough allowed requests pushed denials out before the count reached 20.
+  Denials now have their own 1,000-entry queue. Thresholds are unchanged.
+  `recent_denials_60m` uses the same count, so it no longer undercounts on a
+  busy runtime.
+
 - **A posture reset no longer undoes itself on the next decision.** Denials
   from before `POST /v1/posture/reset` stayed in the 60-minute reflexive count,
   so after a 20-denial lock the first request following a reset, even an
