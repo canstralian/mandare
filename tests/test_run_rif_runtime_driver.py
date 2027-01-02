@@ -31,6 +31,9 @@ def test_drive_capability_layer_driver_runs_clean() -> None:
 
     assert result.returncode == 0, result.stderr
     assert "policy decision: allow" in result.stdout
+    # The action policy evaluated must be the action the capability ran.
+    assert "evaluated action: ping" in result.stdout
+    assert '"action": "ping"' in result.stdout
     assert "execution status: succeeded" in result.stdout
     assert '"payload": "hello from the run-skill driver"' in result.stdout
     assert "policy decision: deny (runtime locked)" in result.stdout
