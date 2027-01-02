@@ -16,6 +16,10 @@ jobs:
   release:
     name: GitHub Release
     runs-on: ubuntu-latest
+    # Waits for approval under this environment's protection rules. Create and
+    # protect it in Settings first: if it is missing, GitHub creates it with no
+    # rules and the job runs without waiting. See release-engineering-guide.md.
+    environment: release
 
     steps:
       - uses: actions/checkout@v4
