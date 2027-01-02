@@ -10,6 +10,7 @@ build/
 .env
 data/*.jsonl
 data/*.tmp
+data/*.lock
 
 rif-evals/code_refinement_mst/sessions/generated/*.json
 rif-evals/code_refinement_mst/reports/*.json

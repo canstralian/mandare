@@ -16,6 +16,16 @@ from ..security import normalize_for_json
 CHAIN_KEY = "_chain"
 
 
+def parse_jsonl(text: str) -> list[dict[str, Any]]:
+    """Parse JSONL text, skipping blank lines.
+
+    Rows end at "\\n" and nowhere else. ``str.splitlines`` also splits on
+    U+2028, U+2029 and U+0085, which JSON allows unescaped inside a string, so
+    a valid row holding one was cut in two and neither half parsed.
+    """
+    return [json.loads(line) for line in text.split("\n") if line.strip()]
+
+
 class JsonlStore:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
@@ -29,11 +39,7 @@ class JsonlStore:
     def read_all(self) -> list[dict[str, Any]]:
         if not self.path.exists():
             return []
-        rows: list[dict[str, Any]] = []
-        for line in self.path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                rows.append(json.loads(line))
-        return rows
+        return parse_jsonl(self.path.read_text(encoding="utf-8"))
 
     def count(self, rows: list[dict[str, Any]] | None = None) -> int:
         return len(self.read_all() if rows is None else rows)
@@ -181,7 +187,7 @@ class HashChainedJsonlStore(JsonlStore):
             return []
         with self._read_locked() as handle:
             text = handle.read().decode("utf-8")
-        return [json.loads(line) for line in text.splitlines() if line.strip()]
+        return parse_jsonl(text)
 
     def _tail_hash(self, handle: IO[bytes]) -> str:
         """Hash the next row must link to, read from the end of the open file.

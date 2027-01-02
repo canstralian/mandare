@@ -78,35 +78,54 @@ class PolicyStore:
         Only REQUIRED_FIRST_PARTY_RULE_IDS are restored; optional seed rules are
         left as the operator left them.
         """
-        data = self.store.read()
-        rules = list(data.get("rules") or [])
-        present = {rule.get("id") for rule in rules}
-        missing = [
+        # Check before locking, so a store that needs no upgrade is never
+        # written to; `_with_required_rules` decides again under the lock.
+        if self._missing_required_rules(self.store.read()):
+            self.store.update(self._with_required_rules)
+
+    @staticmethod
+    def _missing_required_rules(data: dict[str, Any]) -> list[dict[str, Any]]:
+        present = {rule.get("id") for rule in data.get("rules") or []}
+        return [
             dict(rule)
             for rule in DEFAULT_POLICIES["rules"]
             if rule["id"] in REQUIRED_FIRST_PARTY_RULE_IDS and rule["id"] not in present
         ]
-        if not missing:
-            return
+
+    @classmethod
+    def _with_required_rules(cls, data: dict[str, Any]) -> dict[str, Any]:
+        rules = list(data.get("rules") or [])
         insert_at = next(
             (i for i, rule in enumerate(rules) if _is_catch_all_rule(rule)),
             len(rules),
         )
-        upgraded = rules[:insert_at] + missing + rules[insert_at:]
-        self.store.write({"rules": upgraded})
+        missing = cls._missing_required_rules(data)
+        return {"rules": rules[:insert_at] + missing + rules[insert_at:]}
+
+    @staticmethod
+    def _parse(data: dict[str, Any]) -> list[PolicyRule]:
+        return [PolicyRule.model_validate(row) for row in data["rules"]]
 
     def list(self) -> list[PolicyRule]:
-        return [PolicyRule.model_validate(row) for row in self.store.read()["rules"]]
+        return self._parse(self.store.read())
 
     def upsert(self, rule: PolicyRule) -> PolicyRule:
-        rules = [r.model_dump() for r in self.list()]
-        kept = [r for r in rules if r["id"] != rule.id]
-        kept.append(rule.model_dump())
-        self.store.write({"rules": kept})
+        def change(data: dict[str, Any]) -> dict[str, Any]:
+            kept = [r.model_dump() for r in self._parse(data) if r.id != rule.id]
+            return {"rules": [*kept, rule.model_dump()]}
+
+        self.store.update(change)
         return rule
 
     def delete(self, rule_id: str) -> bool:
-        rules = [r.model_dump() for r in self.list()]
-        kept = [r for r in rules if r["id"] != rule_id]
-        self.store.write({"rules": kept})
-        return len(kept) != len(rules)
+        deleted = False
+
+        def change(data: dict[str, Any]) -> dict[str, Any]:
+            nonlocal deleted
+            rules = self._parse(data)
+            kept = [r.model_dump() for r in rules if r.id != rule_id]
+            deleted = len(kept) != len(rules)
+            return {"rules": kept}
+
+        self.store.update(change)
+        return deleted
